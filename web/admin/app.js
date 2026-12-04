@@ -16,7 +16,7 @@ async function api(method, path, body) {
   const r = await fetch('/api/admin' + path, opt);
   let j = null;
   try { j = await r.json(); } catch (e) { /* 非 JSON */ }
-  if (r.status === 401 && path !== '/login') {
+  if (r.status === 401 && path !== '/login' && path !== '/sso') {
     location.hash = '#/login';
     throw new Error('登录已过期，请重新登录');
   }
@@ -227,16 +227,23 @@ function dayLabels(n) {
 
 // ---------- 登录 ----------
 
-function Login({ onLogin, passwordOnly }) {
+// VPS 管理器打开后台时把一次性登录凭据放在地址的 #/sso/ 之后。先从地址栏移除，再兑换成会话。
+let SSO_TICKET = '';
+if (location.hash.startsWith('#/sso/')) {
+  SSO_TICKET = decodeURIComponent(location.hash.slice(6));
+  history.replaceState(null, '', location.pathname + location.search + '#/');
+}
+
+function Login({ onLogin, panelSSO, error }) {
   const [u, setU] = useState('');
   const [p, setP] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(error || '');
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setErr('');
     try {
-      const r = await api('POST', '/login', passwordOnly ? { password: p } : { username: u, password: p });
+      const r = await api('POST', '/login', { username: u, password: p });
       CSRF = r.csrf;
       const next = new URLSearchParams(location.search).get('next');
       if (next && next.startsWith('/') && !next.startsWith('//')) { location.href = next; return; }
@@ -247,8 +254,8 @@ function Login({ onLogin, passwordOnly }) {
   };
   return html`<div class="login"><form onSubmit=${submit}>
     <h1><${Mark} />Artifact 管理后台</h1>
-    <p>${passwordOnly ? '使用 VPS 管理器的管理员密码登录。' : '用管理员分配的用户名和密码登录。'}</p>
-    ${!passwordOnly && html`<label class="f"><span>用户名</span><input class="i" id="login-user" autocomplete="username" value=${u} onInput=${(e) => setU(e.target.value)} required /></label>`}
+    <p>用管理员分配的用户名和密码登录。${panelSSO ? '管理员也可以从 VPS 管理器直接进入。' : ''}</p>
+    <label class="f"><span>用户名</span><input class="i" id="login-user" autocomplete="username" value=${u} onInput=${(e) => setU(e.target.value)} required /></label>
     <label class="f"><span>密码</span><input class="i" id="login-pass" type="password" autocomplete="current-password" value=${p} onInput=${(e) => setP(e.target.value)} required /></label>
     ${err && html`<div class="alert bad">${err}</div>`}
     <button class="btn primary" type="submit" disabled=${busy}>${busy ? '正在登录…' : '登录'}</button>
@@ -737,12 +744,12 @@ function Account({ me, onChange }) {
   return html`<div class="stack">
     <div class="page-head"><div><h1>账户</h1><p>${me.user.name}${me.user.display_name ? '（' + me.user.display_name + '）' : ''}，服务地址 <span class="mono">${me.server}</span></p></div></div>
     <div class="grid-2">
-      ${me.password_only ? html`<${Panel} title="密码"><p style="margin:0">后台使用 VPS 管理器的管理员密码登录，请在 VPS 管理器里修改。</p><//>` : html`<${Panel} title="修改密码"><form class="stack" onSubmit=${submit}>
+      <${Panel} title="修改密码"><form class="stack" onSubmit=${submit}>
         ${me.has_password && html`<label class="f"><span>当前密码</span><input class="i" id="p-old" type="password" autocomplete="current-password" value=${f.old} onInput=${(e) => setF({ ...f, old: e.target.value })} required /></label>`}
         <label class="f"><span>新密码 <small>至少 8 位</small></span><input class="i" id="p-new" type="password" autocomplete="new-password" minlength="8" value=${f.new} onInput=${(e) => setF({ ...f, new: e.target.value })} required /></label>
         <label class="f"><span>再输入一次</span><input class="i" id="p-again" type="password" autocomplete="new-password" value=${f.again} onInput=${(e) => setF({ ...f, again: e.target.value })} required /></label>
         <div><button class="btn primary" type="submit">修改密码</button></div>
-      </form><//>`}
+      </form><//>
       <${Panel} title="接入 agent">
         <p style="margin:0 0 10px">在<a href="#/keys">密钥页</a>签发一把密钥，页面会给出完整的接入提示词，粘贴给 agent 即可。</p>
         <p class="muted" style="margin:0">技能地址（GitHub）：<a class="mono" href=${me.skill_url} target="_blank" rel="noopener">${me.skill_url}</a></p>
@@ -791,14 +798,20 @@ function Shell({ me, route, refresh }) {
 function App() {
   const route = useRoute();
   const [me, setMe] = useState(null);
+  const [ssoErr, setSSOErr] = useState('');
   const refresh = useCallback(() => {
     api('GET', '/me').then((r) => { CSRF = r.csrf || ''; setMe(r); }, () => setMe({ user: null }));
   }, []);
-  useEffect(refresh, []);
+  useEffect(() => {
+    if (!SSO_TICKET) { refresh(); return; }
+    const t = SSO_TICKET;
+    SSO_TICKET = '';
+    api('POST', '/sso', { ticket: t }).catch((e) => setSSOErr(e.message)).finally(refresh);
+  }, []);
   if (!me) return html`<div class="empty">正在加载…</div>`;
   if (!me.user || route.path === '/login') {
     if (me.user && route.path === '/login') { location.hash = '#/'; return null; }
-    return html`<${Login} onLogin=${refresh} passwordOnly=${!!me.password_only} /><${Toast} />`;
+    return html`<${Login} onLogin=${refresh} panelSSO=${!!me.panel_sso} error=${ssoErr} /><${Toast} />`;
   }
   return html`<${Shell} me=${me} route=${route} refresh=${refresh} /><${Toast} />`;
 }

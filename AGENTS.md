@@ -10,6 +10,7 @@
 - `internal/artifact`：发布、版本、GC。R2 模式下只有写节点清理文件。`edgecontent.go` 在 R2 上维护 Worker 需要的访问控制信息、文件清单和预渲染页面（`_m/`、`_r/` 前缀）。
 - `worker/`：Cloudflare Worker，浏览器直接从 R2 读取 artifact 内容。访问规则与安全头必须和 `internal/httpapi/pages.go` 的 `serveContent`、`contentHeaders`、`contentCSP` 保持一致；改其中一边时同步另一边。令牌算法由 `internal/auth/vector_test.go` 与 `worker/test` 共用的测试向量保证一致。
 - `internal/decl` 与 `internal/runtime`：连接（页面的共享数据、参与者、交付给 agent 的收件箱）。`decl` 解析版本里的 `artifact.json` 并定义各后端的动作和默认角色；`runtime` 执行动作（在 `Data.Update` 里写记录并追加带序号的事件），`Hub` 按事件位置读取新事件并推送给订阅者。
+- 后台登录：所有人用用户名和密码登录；配置了 `ARTIFACT_PANEL_SSO_KEY` 时，VPS 管理器可签发一次性凭据让面板管理员直接进入（`POST /api/admin/sso`，`internal/auth/sso.go`）。凭据格式由 vps-manager 签发，两边的 `sso_test.go` / `artifactsso_test.go` 共用测试向量，改格式时同步改。
 - 页面运行库 `web/lib/art.js` 与查看页 `web/viewer/viewer.js` 之间经 MessagePort 通信（请求 `op`、推送 `push`），改协议时两边同步改；`test/art.test.mjs` 覆盖运行库的状态合并。
 - 集群复制逻辑在公开库 `github.com/JDLu2003/vps-cluster`。
 

@@ -2,6 +2,8 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -17,16 +19,15 @@ type Config struct {
 	ContentOrigin string // 可选：artifact 内容使用的独立源，如 http://64.83.26.230:8791
 	DataDir       string
 	AdminUser     string
-	// LoginPasswordHash 非空时后台只用密码登录（不填用户名），登录后即为 AdminUser。
-	// 由 VPS 管理器下发其管理员密码的 bcrypt 哈希，两边共用同一个密码。
-	LoginPasswordHash string
-	SkillRepo         string // 技能所在的 GitHub 仓库（owner/name）
-	SkillRef          string // 技能所在的分支
-	AdminPassword     string
-	Secret            string // HMAC 密钥；为空时自动生成并保存在数据库里
-	MinFreeDiskMB     int64  // 磁盘剩余低于该值时拒绝写入
-	TrustProxy        bool   // 是否信任 X-Forwarded-For / X-Forwarded-Proto
-	MaxBodyMB         int64  // 单个请求体上限
+	// PanelSSOKey 是 VPS 管理器签发登录凭据所用的 Ed25519 公钥；配置后面板管理员可直接进入后台（以 AdminUser 登录）。
+	PanelSSOKey   ed25519.PublicKey
+	SkillRepo     string // 技能所在的 GitHub 仓库（owner/name）
+	SkillRef      string // 技能所在的分支
+	AdminPassword string
+	Secret        string // HMAC 密钥；为空时自动生成并保存在数据库里
+	MinFreeDiskMB int64  // 磁盘剩余低于该值时拒绝写入
+	TrustProxy    bool   // 是否信任 X-Forwarded-For / X-Forwarded-Proto
+	MaxBodyMB     int64  // 单个请求体上限
 
 	// 对象存储（S3 兼容，如 Cloudflare R2）。S3Bucket 非空时文件内容存放到对象存储，否则存本地 DataDir/blobs。
 	S3Endpoint  string
@@ -102,7 +103,6 @@ func Load() (*Config, error) {
 		ContentOrigin:     strings.TrimRight(env("ARTIFACT_CONTENT_ORIGIN", ""), "/"),
 		DataDir:           env("ARTIFACT_DATA_DIR", "./data"),
 		AdminUser:         env("ARTIFACT_ADMIN_USER", "admin"),
-		LoginPasswordHash: env("ARTIFACT_LOGIN_PASSWORD_HASH", ""),
 		SkillRepo:         env("ARTIFACT_SKILL_REPO", "JDLu2003/cloud-artifact"),
 		SkillRef:          env("ARTIFACT_SKILL_REF", "main"),
 		AdminPassword:     env("ARTIFACT_ADMIN_PASSWORD", ""),
@@ -131,6 +131,13 @@ func Load() (*Config, error) {
 	}
 	if c.BackupKeep < 1 || c.RuntimeBackupKeep < 1 {
 		return nil, fmt.Errorf("ARTIFACT_BACKUP_KEEP 和 ARTIFACT_RUNTIME_BACKUP_KEEP 至少为 1")
+	}
+	if k := env("ARTIFACT_PANEL_SSO_KEY", ""); k != "" {
+		b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(k, "="))
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("ARTIFACT_PANEL_SSO_KEY 应为 base64url 编码的 Ed25519 公钥")
+		}
+		c.PanelSSOKey = ed25519.PublicKey(b)
 	}
 	if _, err := url.ParseRequestURI(c.PublicURL); err != nil {
 		return nil, fmt.Errorf("ARTIFACT_PUBLIC_URL 无效：%w", err)

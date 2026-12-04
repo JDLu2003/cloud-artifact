@@ -130,6 +130,9 @@ func open() (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	if os.Getenv("ARTIFACT_LOGIN_PASSWORD_HASH") != "" {
+		slog.Warn("ARTIFACT_LOGIN_PASSWORD_HASH 已不再使用：后台用各自的账号登录，面板管理员经 ARTIFACT_PANEL_SSO_KEY 单点登录")
+	}
 	st, err := sqlite.Open(cfg.DataDir)
 	if err != nil {
 		return nil, err

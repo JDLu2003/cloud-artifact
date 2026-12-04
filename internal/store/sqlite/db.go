@@ -194,6 +194,13 @@ CREATE TABLE invites(
   PRIMARY KEY(artifact_id, id)
 );
 `,
+	// v3：一次性登录凭据（VPS 管理器单点登录）用过的编号，防止重放
+	`
+CREATE TABLE used_nonces(
+  id TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+);
+`,
 }
 
 func (s *Store) migrate() error { return migrateDB(s.DB, migrations) }

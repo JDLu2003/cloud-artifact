@@ -5,8 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
-	"golang.org/x/crypto/bcrypt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	assets "vps-artifact"
 	"vps-artifact/internal/artifact"
@@ -250,45 +252,93 @@ func TestSkillTarball(t *testing.T) {
 	}
 }
 
-func TestAdminPasswordOnlyLogin(t *testing.T) {
-	e := setup(t)
-	hash, err := bcrypt.GenerateFromPassword([]byte("vps-panel-pass"), bcrypt.MinCost)
+func postJSON(t *testing.T, url string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.srv.Cfg.LoginPasswordHash = string(hash)
-	login := func(body any) (int, map[string]any) {
-		b, _ := json.Marshal(body)
-		req, _ := http.NewRequest("POST", e.ts.URL+"/api/admin/login", bytes.NewReader(b))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		var out map[string]any
-		json.NewDecoder(resp.Body).Decode(&out)
-		return resp.StatusCode, out
+	defer resp.Body.Close()
+	var out map[string]any
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestAdminLoginByAccount(t *testing.T) {
+	e := setup(t)
+	hash, _ := auth.HashPassword("alice-password")
+	e.srv.Store.CreateUser(store.NewUser{Name: "alice", PasswordHash: hash, Role: "user"})
+	if code, out := postJSON(t, e.ts.URL+"/api/admin/login", map[string]string{"username": "alice", "password": "alice-password"}); code != 200 || out["user"].(map[string]any)["name"] != "alice" {
+		t.Fatalf("普通账号登录：%d %v", code, out)
 	}
-	// 未登录时 /me 告诉前端只需要密码
+	if code, out := postJSON(t, e.ts.URL+"/api/admin/login", map[string]string{"username": "admin", "password": "correct-horse"}); code != 200 || out["user"].(map[string]any)["name"] != "admin" {
+		t.Fatalf("管理员登录：%d %v", code, out)
+	}
+	for _, c := range [][2]string{{"alice", "correct-horse"}, {"nobody", "alice-password"}, {"", "correct-horse"}} {
+		if code, _ := postJSON(t, e.ts.URL+"/api/admin/login", map[string]string{"username": c[0], "password": c[1]}); code != 401 {
+			t.Fatalf("%v 应失败：%d", c, code)
+		}
+	}
 	resp, _ := http.Get(e.ts.URL + "/api/admin/me")
 	var me map[string]any
 	json.NewDecoder(resp.Body).Decode(&me)
 	resp.Body.Close()
-	if me["password_only"] != true {
+	if me["panel_sso"] != false || me["password_only"] != nil {
 		t.Fatalf("me = %v", me)
 	}
-	if code, _ := login(map[string]string{"password": "vps-panel-pass"}); code != 200 {
-		t.Fatalf("panel password login: %d", code)
+}
+
+func TestPanelSSO(t *testing.T) {
+	e := setup(t)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	signWith := func(key ed25519.PrivateKey, aud string, iat time.Time, jti string) string {
+		seg := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
+		s := seg(map[string]string{"alg": "EdDSA", "typ": "JWT"}) + "." + seg(map[string]any{
+			"iss": "vps-manager", "aud": aud, "sub": "admin", "iat": iat.Unix(), "exp": iat.Add(time.Minute).Unix(), "jti": jti})
+		return s + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(s)))
 	}
-	if code, out := login(map[string]string{"password": "vps-panel-pass"}); code != 200 || out["user"].(map[string]any)["name"] != "admin" {
-		t.Fatalf("should log in as admin: %d %v", code, out)
+	sign := func(aud string, iat time.Time, jti string) string { return signWith(priv, aud, iat, jti) }
+	sso := func(tok string) (int, map[string]any) {
+		return postJSON(t, e.ts.URL+"/api/admin/sso", map[string]string{"ticket": tok})
 	}
-	// 原来的用户名 + 密码不再可用
-	if code, _ := login(map[string]string{"username": "admin", "password": "correct-horse"}); code != 401 {
-		t.Fatalf("old password should fail: %d", code)
+	now := time.Now()
+	if code, _ := sso(sign(e.ts.URL, now, "j0")); code != 404 {
+		t.Fatalf("未配置公钥时应 404：%d", code)
 	}
-	if code, _ := login(map[string]string{"password": "wrong"}); code != 401 {
-		t.Fatalf("wrong password: %d", code)
+	e.srv.Cfg.PanelSSOKey = pub
+
+	good := sign(e.ts.URL, now, "j1")
+	if code, out := sso(good); code != 200 || out["user"].(map[string]any)["name"] != "admin" || out["csrf"] == "" {
+		t.Fatalf("单点登录：%d %v", code, out)
+	}
+	if code, _ := sso(good); code != 401 {
+		t.Fatalf("重放应被拒绝：%d", code)
+	}
+	if code, _ := sso(sign("https://other.example.com", now, "j2")); code != 401 {
+		t.Fatalf("受众不符应被拒绝：%d", code)
+	}
+	if code, _ := sso(sign(e.ts.URL, now.Add(-5*time.Minute), "j3")); code != 401 {
+		t.Fatalf("过期凭据应被拒绝：%d", code)
+	}
+	_, other, _ := ed25519.GenerateKey(nil)
+	if code, _ := sso(signWith(other, e.ts.URL, now, "j4")); code != 401 {
+		t.Fatalf("其他私钥签发的凭据应被拒绝：%d", code)
+	}
+
+	disabled := true
+	e.srv.Store.UpdateUser(e.admin.ID, store.UserPatch{Disabled: &disabled})
+	if code, _ := sso(sign(e.ts.URL, now, "j5")); code != 401 {
+		t.Fatalf("管理员停用后应被拒绝：%d", code)
+	}
+
+	resp, _ := http.Get(e.ts.URL + "/api/admin/me")
+	var me map[string]any
+	json.NewDecoder(resp.Body).Decode(&me)
+	resp.Body.Close()
+	if me["panel_sso"] != true {
+		t.Fatalf("me = %v", me)
 	}
 }

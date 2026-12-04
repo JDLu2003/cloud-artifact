@@ -151,5 +151,9 @@ type SessionStore interface {
 	DeleteSession(hash string) error
 	// DeleteUserSessions 让用户的全部会话失效（停用账号时）。
 	DeleteUserSessions(userID int64) error
+	// UseNonce 记下一次性凭据的编号：第一次返回 true，之后返回 false。记录保留到 expiresAt，
+	// 由 PurgeExpiredSessions 清理。
+	UseNonce(id string, expiresAt int64) (bool, error)
+	// PurgeExpiredSessions 清理过期的会话和凭据编号。
 	PurgeExpiredSessions()
 }

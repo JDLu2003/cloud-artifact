@@ -134,6 +134,23 @@ func testKeysSessions(t *testing.T, s store.Store) {
 	s.PurgeExpiredSessions()
 	_, err = s.SessionByHash("old")
 	wantErr(t, err, store.ErrNotFound, "过期会话")
+
+	if ok, err := s.UseNonce("n1", 1<<40); err != nil || !ok {
+		t.Fatalf("第一次 UseNonce = %v %v", ok, err)
+	}
+	if ok, err := s.UseNonce("n1", 1<<40); err != nil || ok {
+		t.Fatalf("重复 UseNonce = %v %v", ok, err)
+	}
+	if ok, _ := s.UseNonce("n2", 1); !ok {
+		t.Fatal("新编号应可用")
+	}
+	s.PurgeExpiredSessions()
+	if ok, _ := s.UseNonce("n2", 1<<40); !ok {
+		t.Fatal("过期编号清理后应可再次记录")
+	}
+	if ok, _ := s.UseNonce("n1", 1<<40); ok {
+		t.Fatal("未过期的编号不应被清理")
+	}
 }
 
 func testSettings(t *testing.T, s store.Store) {

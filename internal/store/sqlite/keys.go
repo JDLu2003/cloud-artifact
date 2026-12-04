@@ -117,6 +117,17 @@ func (s *Store) DeleteUserSessions(userID int64) error {
 	return err
 }
 
+func (s *Store) UseNonce(id string, expiresAt int64) (bool, error) {
+	r, err := s.Exec(`INSERT OR IGNORE INTO used_nonces(id,expires_at) VALUES(?,?)`, id, expiresAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) PurgeExpiredSessions() {
-	s.Exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
+	t := now()
+	s.Exec(`DELETE FROM sessions WHERE expires_at < ?`, t)
+	s.Exec(`DELETE FROM used_nonces WHERE expires_at < ?`, t)
 }

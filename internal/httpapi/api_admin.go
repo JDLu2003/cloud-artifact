@@ -16,6 +16,7 @@ import (
 
 func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/admin/login", s.adminLogin)
+	m.HandleFunc("POST /api/admin/sso", s.adminSSO)
 	m.HandleFunc("POST /api/admin/logout", s.adminLogout)
 	m.HandleFunc("GET /api/admin/me", s.adminMe)
 
@@ -54,13 +55,8 @@ func userJSON(u *store.User) map[string]any {
 }
 
 func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
-	ip := s.clientIP(r)
-	if s.Limiter.Blocked("login:"+ip, 10) {
-		writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: "登录失败次数过多，请几分钟后再试"})
-		return
-	}
-	if !s.sameOrigin(r) {
-		writeErr(w, &artifact.Error{Status: 403, Code: "bad_origin", Msg: "请求来源不被允许"})
+	ip, ok := s.loginGate(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -71,31 +67,83 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	name, hash := req.Username, ""
-	if s.Cfg.LoginPasswordHash != "" {
-		// 只用密码登录：密码与 VPS 管理器相同，登录为管理员
-		name, hash = s.Cfg.AdminUser, s.Cfg.LoginPasswordHash
-	}
-	u, err := s.Store.UserByName(name)
-	if err == nil && s.Cfg.LoginPasswordHash == "" {
+	u, err := s.Store.UserByName(req.Username)
+	hash := ""
+	if err == nil {
 		hash = u.PasswordHash
 	}
 	if !auth.CheckPassword(hash, req.Password) || err != nil || u.Disabled {
 		s.Limiter.Allow("login:"+ip, 10)
 		s.Store.Audit(nil, nil, ip, "login.fail", req.Username, "")
-		msg := "用户名或密码不正确"
-		if s.Cfg.LoginPasswordHash != "" {
-			msg = "密码不正确"
-		}
-		writeErr(w, &artifact.Error{Status: 401, Code: "bad_credentials", Msg: msg})
+		writeErr(w, &artifact.Error{Status: 401, Code: "bad_credentials", Msg: "用户名或密码不正确"})
 		return
 	}
+	s.startSession(w, r, u, ip, "")
+}
+
+// adminSSO 用 VPS 管理器签发的一次性凭据登录为管理员。
+func (s *Server) adminSSO(w http.ResponseWriter, r *http.Request) {
+	if s.Cfg.PanelSSOKey == nil {
+		writeErr(w, &artifact.Error{Status: 404, Code: "not_found", Msg: "没有配置 VPS 管理器单点登录"})
+		return
+	}
+	ip, ok := s.loginGate(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	fail := func(detail string) {
+		s.Limiter.Allow("login:"+ip, 10)
+		s.Store.Audit(nil, nil, ip, "login.fail", s.Cfg.AdminUser, "VPS 管理器单点登录："+detail)
+		writeErr(w, &artifact.Error{Status: 401, Code: "bad_ticket", Msg: auth.ErrBadTicket.Error()})
+	}
+	t, err := auth.VerifyPanelTicket(s.Cfg.PanelSSOKey, req.Ticket, s.Cfg.PublicURL, time.Now())
+	if err != nil {
+		fail("凭据无效")
+		return
+	}
+	if fresh, err := s.Store.UseNonce("panel:"+t.ID, t.Expires+60); err != nil {
+		writeErr(w, err)
+		return
+	} else if !fresh {
+		fail("凭据已用过")
+		return
+	}
+	u, err := s.Store.UserByName(s.Cfg.AdminUser)
+	if err != nil || u.Disabled || !u.IsAdmin() {
+		fail("管理员账号不存在或不可用")
+		return
+	}
+	s.startSession(w, r, u, ip, "VPS 管理器单点登录")
+}
+
+// loginGate 做登录类请求的共同检查：失败次数限流和请求来源。
+func (s *Server) loginGate(w http.ResponseWriter, r *http.Request) (string, bool) {
+	ip := s.clientIP(r)
+	if s.Limiter.Blocked("login:"+ip, 10) {
+		writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: "登录失败次数过多，请几分钟后再试"})
+		return ip, false
+	}
+	if !s.sameOrigin(r) {
+		writeErr(w, &artifact.Error{Status: 403, Code: "bad_origin", Msg: "请求来源不被允许"})
+		return ip, false
+	}
+	return ip, true
+}
+
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User, ip, detail string) {
 	tok, err := s.setSession(w, r, u)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	s.Store.Audit(&u.ID, nil, ip, "login", u.Name, "")
+	s.Store.Audit(&u.ID, nil, ip, "login", u.Name, detail)
 	writeJSON(w, 200, map[string]any{"user": userJSON(u), "csrf": s.Signer.CSRFToken(tok)})
 }
 
@@ -106,16 +154,16 @@ func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminMe(w http.ResponseWriter, r *http.Request) {
 	u, tok := s.sessionUser(r)
-	passwordOnly := s.Cfg.LoginPasswordHash != ""
+	panelSSO := s.Cfg.PanelSSOKey != nil
 	if u == nil {
-		writeJSON(w, 200, map[string]any{"user": nil, "password_only": passwordOnly})
+		writeJSON(w, 200, map[string]any{"user": nil, "panel_sso": panelSSO})
 		return
 	}
 	st := s.Store.Settings()
 	writeJSON(w, 200, map[string]any{
 		"user": userJSON(u), "csrf": s.Signer.CSRFToken(tok), "server": s.Cfg.PublicURL,
 		"version": s.Version, "allow_self_keys": st.AllowSelfKeys || u.IsAdmin(), "has_password": u.HasPassword,
-		"password_only": passwordOnly, "skill_url": skillpack.PageURL(),
+		"panel_sso": panelSSO, "skill_url": skillpack.PageURL(),
 	})
 }
 

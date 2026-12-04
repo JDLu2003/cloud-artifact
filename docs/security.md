@@ -37,6 +37,7 @@
 - 后台密码用 bcrypt（cost 11）。改密码后该用户的所有会话失效。
 - 会话令牌 32 字节随机数，数据库只存 sha256；cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下加 `Secure`；有效期 14 天。
 - 登录失败和无效 Key 按 IP 限流（每分钟约 10 次和 30 次）。
+- VPS 管理器单点登录：面板用 Ed25519 私钥签发 JWT（`alg` 为 EdDSA，60 秒有效），服务端只持有公钥（`ARTIFACT_PANEL_SSO_KEY`），校验签发方、受众（本服务的 `ARTIFACT_PUBLIC_URL`）和有效期，凭据编号用过即作废。凭据放在地址的 `#` 之后，不进服务器日志和 Referer。只能登录为 `ARTIFACT_ADMIN_USER`，该账号停用后凭据无效。
 - 停用用户会立即使其会话和密钥失效。
 
 ## 资源限制

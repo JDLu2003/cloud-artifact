@@ -217,13 +217,19 @@ var (
 	reHeadQuant = regexp.MustCompile(`[一两二三四五六七八九十几]+` + quantUnits + `|\d+\s*` + quantUnits)
 )
 
+// 疑问句标题：带问号，或带疑问词（不加问号也算）。
+var reHeadQuestion = regexp.MustCompile(`[？?]|[吗呢]$|为什么|为何|如何|怎么|怎样|是否|能否|可否|什么|哪些|哪个|哪里|哪种|多少|要不要|该不该|(?i)^(why|how|what|when|where|which|who|is|are|do|does|can|should)\b.*\?$`)
+
 func checkHeadings(file string, hs []string) []Warning {
 	var ws []Warning
-	var emoji, colon, quant []string
+	var emoji, colon, quant, question []string
 	for _, h := range hs {
 		h = strings.TrimSpace(h)
 		if reEmojiStart.MatchString(h) {
 			emoji = append(emoji, h)
+		}
+		if reHeadQuestion.MatchString(h) {
+			question = append(question, h)
 		}
 		if reHeadQuant.MatchString(h) {
 			quant = append(quant, h)
@@ -235,6 +241,10 @@ func checkHeadings(file string, hs []string) []Warning {
 	if len(emoji) > 0 {
 		ws = append(ws, Warning{Level: "warn", Rule: "emoji-heading", File: file, Count: len(emoji),
 			Message: "标题以 emoji 开头。emoji 不承担信息，去掉；需要图标就用真正的图标或图示。", Examples: firstN(emoji, 3)})
+	}
+	if len(question) > 0 {
+		ws = append(ws, Warning{Level: "warn", Rule: "heading-question", File: file, Count: len(question),
+			Message: "标题是疑问句，或带“为什么”“怎么”“如何”“是否”“什么”这类疑问词（不加问号也算）。标题不用疑问句，重写。", Examples: firstN(question, 6)})
 	}
 	if len(quant) > 0 {
 		ws = append(ws, Warning{Level: "warn", Rule: "heading-quantifier", File: file, Count: len(quant),

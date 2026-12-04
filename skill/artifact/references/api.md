@@ -106,7 +106,7 @@ curl -sS -X POST "$S/api/v1/artifacts" -H "Authorization: Bearer $K" \
   "message": "修正第二节的数字",
   "edits": [
     {"path": "index.html", "old_str": "延迟降低了 60%", "new_str": "延迟降低了 58%"},
-    {"old_str": "<h2>背景</h2>", "new_str": "<h2>为什么要迁移</h2>"}
+    {"old_str": "<h2>背景</h2>", "new_str": "<h2>迁移的原因</h2>"}
   ]
 }
 ```

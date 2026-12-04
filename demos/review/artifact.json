@@ -1,0 +1,6 @@
+{
+  "connections": {
+    "notes": { "use": "store", "do": { "add": "guest", "update": "member", "remove": "author" } },
+    "inbox": "inbox"
+  }
+}

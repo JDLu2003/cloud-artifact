@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>读书会报名</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="12 月 13 日周六下午读书会：报名、修改和查看名单">
+<style>
+:root {
+  --bg: #faf8f5; --surface: #fff; --fg: #221f1b; --muted: #6b645b; --line: #e6e1d9;
+  --accent: #9c4a1a; --accent-soft: #f5e6dc;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #171513; --surface: #201d1a; --fg: #ece7e1; --muted: #a8a096; --line: #35302a;
+    --accent: #e39a6c; --accent-soft: #3a2a1f; --art-on-accent: #1d120b; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.65 var(--sans); }
+main {
+  max-width: 1040px; margin: 0 auto; padding-block: 36px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start;
+}
+header { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; align-items: end; }
+h1 { margin: 0; font: 600 30px/1.3 var(--serif); }
+.facts { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 14px; }
+.stats { display: flex; gap: 22px; }
+.stat b { display: block; font-size: 28px; line-height: 1.2; font-variant-numeric: tabular-nums; font-weight: 650; }
+.stat span { color: var(--muted); font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; }
+.card h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+.field { display: grid; gap: 4px; margin-bottom: 12px; }
+.field > span { font-size: 13px; color: var(--muted); }
+.field input:not([type=radio]):not([type=checkbox]), .field select, .field textarea {
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%;
+}
+.field textarea { min-height: 72px; resize: vertical; }
+.radios { display: flex; gap: 16px; }
+.radios label { display: inline-flex; gap: 6px; align-items: center; }
+art-form button[type=submit] { font-size: 15px; padding: .45em 1.4em; }
+.me { margin-top: 10px; font-size: 13px; color: var(--muted); }
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  header { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+<script src="/_lib/art.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>《置身事内》读书会</h1>
+      <ul class="facts">
+        <li>12 月 13 日（周六）14:00–16:30</li>
+        <li>社区图书室二楼，也可线上参加</li>
+        <li>线下限 20 人</li>
+      </ul>
+    </div>
+    <div class="stats" aria-live="polite">
+      <div class="stat"><b><art-value connection="signups"></art-value></b><span>份报名</span></div>
+      <div class="stat"><b><art-value connection="signups" sum="count"></art-value></b><span>人参加</span></div>
+      <div class="stat"><b><art-value connection="signups" sum="count" where="mode=线下"></art-value></b><span>人到现场</span></div>
+    </div>
+  </header>
+
+  <section class="card" aria-labelledby="h-form">
+    <h2 id="h-form">我的报名</h2>
+    <art-form connection="signups" mine submit-label="报名" update-label="保存修改">
+      <form>
+        <label class="field"><span>称呼</span><input name="name" required maxlength="20" autocomplete="nickname"></label>
+        <label class="field"><span>人数（含自己）</span><input name="count" type="number" min="1" max="4" value="1" required></label>
+        <div class="field" role="radiogroup" aria-label="参加方式">
+          <span>参加方式</span>
+          <div class="radios">
+            <label><input type="radio" name="mode" value="线下" checked> 线下</label>
+            <label><input type="radio" name="mode" value="线上"> 线上</label>
+          </div>
+        </div>
+        <label class="field"><span>想讨论的问题（可选）</span><textarea name="note" maxlength="300"></textarea></label>
+        <button type="submit" class="art-btn art-primary">报名</button>
+      </form>
+    </art-form>
+    <p class="me"><art-me></art-me></p>
+  </section>
+
+  <section class="card" aria-labelledby="h-list">
+    <h2 id="h-list">报名名单</h2>
+    <art-table connection="signups" columns="name:称呼,count:人数,mode:方式,note:想讨论的问题,_at:报名时间" export="读书会报名" empty="还没有人报名"></art-table>
+  </section>
+</main>
+</body>
+</html>

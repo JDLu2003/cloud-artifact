@@ -1,0 +1,5 @@
+{
+  "connections": {
+    "signups": { "use": "store", "do": { "set": "guest", "remove": "author" } }
+  }
+}

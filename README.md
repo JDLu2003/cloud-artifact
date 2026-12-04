@@ -100,11 +100,12 @@ artifact/
 │   ├── slides.md               幻灯片
 │   ├── visuals.md              示意图、图表、图片、图标
 │   ├── review.md               发布前自查清单
+│   ├── backends.md             连接：共享数据、参与者、交给 agent 的事项
 │   └── api.md                  REST API
 └── assets/templates/           document.html、deck.html、dashboard.html 三个起步模板
 ```
 
-agent 平时只读 `SKILL.md`（不到 100 行）。做中文报告时再读 `page-contract.md`、`documents.md`、`writing-zh.md`；做幻灯片时读 `slides.md` 并复制 `deck.html`。
+agent 平时只读 `SKILL.md`（约 100 行）。需要共享数据或交给 agent 时再读 `backends.md`。做中文报告时再读 `page-contract.md`、`documents.md`、`writing-zh.md`；做幻灯片时读 `slides.md` 并复制 `deck.html`。
 
 发布时服务端会自动检查，结果随发布响应返回。检查分三级：
 
@@ -133,7 +134,19 @@ agent 平时只读 `SKILL.md`（不到 100 行）。做中文报告时再读 `pa
 | 持链接可看（默认） | 拿到链接的人。链接里的 ID 是 10 位随机字符 |
 | 公开 | 拿到链接的人，并显示在首页 |
 
-不论哪种可见性，历史版本、源码和对比页都只对所有者和管理员开放。
+不论哪种可见性，历史版本、源码和对比页都只对所有者和管理员开放。私有 artifact 的参与者和持邀请链接的人也能打开查看页，见下一节。
+
+## 连接
+
+页面可以声明连接，让多人读写同一份数据、实时看到彼此的改动，并把事项交给 agent 处理：
+
+- 版本里放 `artifact.json` 声明用到的连接和权限，例如 `{"connections":{"tasks":"store","inbox":"inbox"}}`。`store` 保存记录，`inbox` 是所有者交给 agent 的收件箱。
+- 页面加载 `/_lib/art.js`，用现成组件（`<art-list>`、`<art-form>`、`<art-table>` 等）或 `art.connect()` 读写。页面在沙箱里，请求经查看页带上访问者身份转发。
+- 参与者分账号成员和凭邀请链接加入的访客；所有者在查看页的“参与者”里管理。
+- agent 用 `art describe / get / do / watch / inbox` 读写同一份数据。
+- 数据属于 artifact：重新发布、回滚都保留；历史版本只读。
+
+写法见 [backends.md](skill/artifact/references/backends.md)，五个可以直接发布的例子在 [demos/](demos/)。
 
 ## 管理后台
 
@@ -195,7 +208,7 @@ tar czf artifact-backup.tgz data/backup.db data/blobs && rm data/backup.db
 make test        # 单元测试和接口测试
 make build       # 本机构建
 make linux       # 交叉编译 linux/amd64 与 linux/arm64
-make check       # gofmt + vet + test -race（CI 运行同一条命令）
+make check       # gofmt + vet + test -race，以及 Worker 和页面运行库的测试（CI 运行同一条命令）
 ```
 
 目录结构：
@@ -206,12 +219,16 @@ internal/store/       SQLite 数据访问与迁移
 internal/blob/        按 sha256 寻址的文件存储
 internal/auth/        密钥、密码、会话、签名链接、限流
 internal/artifact/    发布、版本、局部编辑、回滚、对比、HTML 包装、Markdown 渲染
-internal/lint/        发布前检查（页面规范与中英文写作规范）
+internal/lint/        发布前检查（页面规范、中英文写作规范、连接声明）
+internal/decl/        连接声明 artifact.json 的解析，各后端的动作与默认角色
+internal/runtime/     连接的读写、事件、参与者与推送
 internal/metrics/     进程、容器、磁盘与请求指标
 internal/httpapi/     HTTP 接口、查看页、内容服务
 internal/skillpack/   技能打包与接入提示词
 web/admin/            管理后台（Preact + htm，无需构建）
 web/viewer/           查看页、历史、对比、源码页与 Markdown 阅读主题
-web/lib/              内置的第三方前端库（固定版本，见 VERSIONS.txt）
+web/lib/              内置的第三方前端库（固定版本，见 VERSIONS.txt）和页面运行库 art.js
 skill/artifact/       技能本体
+demos/                连接的示例 artifact，python3 demos/publish.py 发布
+test/                 页面运行库的测试（node --test）
 ```

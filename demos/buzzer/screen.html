@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>抢答大屏</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="抢答器的大屏页：显示题号和本题名次，主持人在这里出题">
+<link rel="stylesheet" href="style.css">
+<style>
+body { background: #0f1116; color: #f1f3f7; --muted: #9aa1ad; --line: #2a2e37; color-scheme: dark; }
+main { min-height: 100%; display: grid; grid-template-rows: auto 1fr auto; padding: 3vh 4vw; gap: 2vh; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.q { font-size: clamp(28px, 6vh, 64px); font-weight: 700; font-variant-numeric: tabular-nums; margin: 0; }
+.state { font-size: clamp(16px, 2.6vh, 26px); color: var(--muted); }
+.state.open { color: #8ce99a; }
+.board { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.6vh; align-content: start; }
+.board li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; align-items: center; gap: 1em;
+  font-size: clamp(22px, 4.6vh, 52px); padding: .3em .6em; border-radius: 14px; background: #181b22; animation: in .35s ease-out; }
+.board li:first-child { background: #3a2a05; color: #ffd166; font-size: clamp(30px, 7vh, 80px); }
+.board .no { font-variant-numeric: tabular-nums; color: var(--muted); }
+.board li:first-child .no { color: #ffd166; }
+.board .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board .gap { font-size: .55em; color: var(--muted); }
+.empty { font-size: clamp(20px, 4vh, 40px); color: var(--muted); align-self: center; text-align: center; }
+@keyframes in { from { transform: translateY(12px); opacity: 0; } }
+.host { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.host[hidden] { display: none; }
+.host button { border: 1px solid #3a3f4a; background: #1c2029; color: inherit; border-radius: 10px; padding: .5em 1.2em; font-size: 16px; }
+.host button.primary { background: #d9480f; border-color: transparent; }
+.host .err { color: #ffa8a8; }
+.foot { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 14px; }
+</style>
+<script src="/_lib/art.js"></script>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1 class="q" id="q">等待开始</h1>
+    <span class="state" id="state"></span>
+  </div>
+  <div id="board-wrap"><ol class="board" id="board" aria-live="polite" aria-label="本题名次"></ol></div>
+  <div class="foot">
+    <div class="host" id="host" hidden>
+      <button class="primary" id="next" type="button">下一题</button>
+      <button id="toggle" type="button">停止抢答</button>
+      <button id="full" type="button">全屏</button>
+      <button id="reset" type="button">全部重来</button>
+      <span class="err" id="err" role="alert"></span>
+    </div>
+    <span><span id="players">0</span> 人参与 · <art-me></art-me></span>
+  </div>
+</main>
+<script src="common.js"></script>
+<script>
+  var last = 0;
+  quiz.onChange(function (s) {
+    document.getElementById('q').textContent = s.n ? '第 ' + s.n + ' 题' : '等待开始';
+    var st = document.getElementById('state');
+    st.textContent = !s.n ? '' : s.open ? '可以抢答' : '已停止';
+    st.className = 'state' + (s.n && s.open ? ' open' : '');
+    var board = document.getElementById('board');
+    if (!s.order.length) {
+      board.replaceChildren();
+      var e = document.createElement('li');
+      e.className = 'empty';
+      e.style.background = 'none';
+      e.textContent = s.n ? '还没有人抢答' : '主持人出题后开始';
+      board.append(e);
+    } else if (s.order.length !== last || board.querySelector('.empty')) {
+      board.replaceChildren.apply(board, s.order.map(function (b, i) {
+        var li = document.createElement('li');
+        var no = document.createElement('span'); no.className = 'no'; no.textContent = i + 1;
+        var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = b._by.name;
+        var gp = quiz.gap(s.order, i); gp.classList.add('gap');
+        li.append(no, nm, gp);
+        return li;
+      }));
+    }
+    last = s.order.length;
+    var people = {};
+    s.all.forEach(function (b) { people[b._by.id] = 1; });
+    document.getElementById('players').textContent = Object.keys(people).length;
+    var host = s.me && s.me.role === 'owner';
+    document.getElementById('host').hidden = !host;
+    document.getElementById('toggle').textContent = s.open ? '停止抢答' : '重新开放';
+    document.getElementById('toggle').disabled = !s.n;
+  });
+  function run(p) { var err = document.getElementById('err'); err.textContent = ''; p.catch(function (e) { err.textContent = e.message; }); }
+  document.getElementById('next').onclick = function () { run(quiz.next()); };
+  document.getElementById('toggle').onclick = function () { run(quiz.toggle()); };
+  document.getElementById('reset').onclick = function () { if (confirm('清空所有抢答记录，从第 1 题重新开始？')) run(quiz.reset()); };
+  document.getElementById('full').onclick = function () {
+    var d = document.documentElement;
+    if (document.fullscreenElement) document.exitFullscreen(); else if (d.requestFullscreen) d.requestFullscreen().catch(function () {});
+  };
+  document.addEventListener('keydown', function (e) {
+    if (document.getElementById('host').hidden || e.target.tagName === 'BUTTON') return;
+    if (e.key === 'ArrowRight' || e.key === 'n') { e.preventDefault(); run(quiz.next()); }
+  });
+</script>
+</body>
+</html>

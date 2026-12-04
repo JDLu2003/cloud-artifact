@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>发布流程改进提案</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="平台组发布流程改进提案评审稿：按段落批注，汇总后交给 agent 修改">
+<link rel="stylesheet" href="style.css">
+<script src="/_lib/art.js"></script>
+</head>
+<body>
+<div class="layout">
+  <article class="doc" id="doc">
+    <p class="kicker">平台组评审稿，2026 年 12 月</p>
+    <h1>发布流程改进提案</h1>
+
+    <h2>背景</h2>
+    <p data-para="p1">过去三个月共发布 41 次，其中 6 次回滚，每次回滚平均影响约 40 分钟。6 次回滚里，4 次是线上配置与代码不同步，2 次是数据库迁移在生产数据上的耗时远超预期。</p>
+
+    <h2>提议</h2>
+    <p data-para="p2"><strong>配置随代码发布。</strong>配置文件和代码打进同一个发布包，一起审查、一起回滚。发布后不再单独修改线上配置。</p>
+    <p data-para="p3"><strong>迁移先在快照上演练。</strong>每周日自动生成脱敏的生产数据快照。迁移脚本在快照上跑通并记录耗时，耗时超过 5 分钟的迁移改为分批执行。</p>
+    <p data-para="p4"><strong>灰度从 5% 开始。</strong>每一档观察 30 分钟，错误率和 P95 延迟都不高于基线的 1.2 倍，才扩大到 50%，再到全量。</p>
+
+    <h2>成本</h2>
+    <p data-para="p5">快照和演练每周占用 2 台机器约 3 小时。灰度让一次发布从约 20 分钟延长到 80 分钟左右，发布窗口需要相应提前。</p>
+
+    <h2>时间表</h2>
+    <p data-para="p6">12 月完成配置打包；1 月上线快照演练；2 月起所有发布走灰度流程。</p>
+  </article>
+
+  <aside class="side" aria-labelledby="h-notes">
+    <div class="side-head">
+      <h2 id="h-notes">批注 <span class="count" id="count"></span></h2>
+      <label class="toggle"><input type="checkbox" id="show-all"> 显示已解决</label>
+    </div>
+    <p class="who"><art-me></art-me></p>
+    <form class="compose" id="compose" hidden>
+      <div class="target" id="target">还没有选中段落</div>
+      <textarea name="text" rows="3" placeholder="写下意见" aria-label="批注内容" required maxlength="1000"></textarea>
+      <div class="compose-bar"><button type="submit">添加批注</button><span class="err" role="alert"></span></div>
+    </form>
+    <p class="muted" id="compose-hint"></p>
+    <div id="notes" class="notes"><p class="muted">正在连接…</p></div>
+    <div class="deliver" id="deliver" hidden>
+      <input id="deliver-note" placeholder="给 agent 的补充说明（可选）" aria-label="给 agent 的补充说明">
+      <button type="button" id="deliver-btn" disabled>把选中的批注交给 agent</button>
+      <span class="err" role="alert" id="deliver-err"></span>
+    </div>
+    <section class="agent" data-owner hidden aria-labelledby="h-agent">
+      <h2 id="h-agent">agent 的处理结果</h2>
+      <art-inbox connection="inbox" placeholder="其他要求，例如：把成本一节改成表格"></art-inbox>
+    </section>
+  </aside>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

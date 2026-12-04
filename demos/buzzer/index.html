@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>抢答器</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="知识竞赛抢答：手机上按下按钮，大屏按到达服务器的先后显示名次">
+<link rel="stylesheet" href="style.css">
+<style>
+main { min-height: 100%; display: grid; grid-template-rows: auto 1fr auto; gap: 16px; max-width: 520px; margin: 0 auto;
+  padding: max(20px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+h1 { margin: 0; font-size: 20px; }
+.round { font-variant-numeric: tabular-nums; color: var(--muted); }
+.stage { display: grid; place-items: center; align-content: center; gap: 18px; text-align: center; }
+.big {
+  width: min(68vw, 280px); aspect-ratio: 1; border-radius: 50%; border: 0;
+  background: radial-gradient(circle at 35% 30%, #ff9b6b, var(--accent) 60%); color: #fff;
+  font-size: 40px; font-weight: 700; letter-spacing: .1em;
+  box-shadow: 0 10px 0 color-mix(in srgb, var(--accent) 60%, #000), 0 16px 30px rgb(0 0 0 / .2);
+  transition: transform .06s, box-shadow .06s; touch-action: manipulation;
+}
+.big:active:not(:disabled) { transform: translateY(8px); box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 60%, #000), 0 6px 14px rgb(0 0 0 / .2); }
+.big:disabled { filter: grayscale(.7); opacity: .55; cursor: default; }
+.status { font-size: 18px; min-height: 1.6em; }
+.status b { font-size: 26px; color: var(--accent); }
+.rank { list-style: none; margin: 0; padding: 0; width: 100%; max-width: 320px; }
+.rank li { display: flex; justify-content: space-between; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.rank li.me { font-weight: 650; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.foot a { color: var(--accent-2); }
+</style>
+<script src="/_lib/art.js"></script>
+</head>
+<body>
+<main>
+  <div class="top"><h1>抢答器</h1><span class="round" id="round">–</span></div>
+  <div class="stage">
+    <button class="big" id="buzz" type="button" disabled>抢答</button>
+    <div class="status" id="status" role="status" aria-live="assertive">正在连接…</div>
+    <ol class="rank" id="rank" aria-label="本题名次"></ol>
+  </div>
+  <div class="foot"><art-me></art-me><a id="screen" href="screen.html" target="_blank" rel="noopener" hidden>打开大屏</a></div>
+</main>
+<script src="common.js"></script>
+<script>
+  var btn = document.getElementById('buzz'), statusBox = document.getElementById('status');
+  var sending = false;
+  quiz.onChange(function (s) {
+    document.getElementById('round').textContent = s.n ? '第 ' + s.n + ' 题' : '等待开始';
+    var mine = s.order.findIndex(function (b) { return s.me && b._by.id === s.me.id; });
+    var canBuzz = art.can('buzz', 'add') && s.n > 0 && s.open && mine < 0 && !sending;
+    btn.disabled = !canBuzz;
+    if (!s.me || !s.me.joined) statusBox.textContent = art.status === 'standalone' ? '在 cloud-artifact 的查看页里打开才能抢答' : '用主持人发的邀请链接加入后才能抢答';
+    else if (!s.n) statusBox.textContent = '等主持人出第一题';
+    else if (mine >= 0) statusBox.innerHTML = '你是第 <b>' + (mine + 1) + '</b> 个';
+    else if (!s.open) statusBox.textContent = '本题已停止抢答';
+    else statusBox.textContent = '准备好了就按';
+    var rank = document.getElementById('rank');
+    rank.replaceChildren.apply(rank, s.order.slice(0, 5).map(function (b, i) {
+      var li = document.createElement('li');
+      if (s.me && b._by.id === s.me.id) li.className = 'me';
+      li.append((i + 1) + '. ' + b._by.name, quiz.gap(s.order, i));
+      return li;
+    }));
+    var link = document.getElementById('screen');
+    link.hidden = !(s.me && s.me.role === 'owner');
+    link.href = art.link('screen.html', { bare: true });
+  });
+  btn.addEventListener('click', function () {
+    var s = quiz.state();
+    sending = true; btn.disabled = true;
+    if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
+    art.connect('buzz').do('add', { round: s.n }).catch(function (e) { statusBox.textContent = e.message; })
+      .then(function () { sending = false; quiz.refresh(); });
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "connections": {
+    "buzz": { "use": "store", "do": { "add": "guest", "remove": "owner", "update": "owner", "set": "owner" } },
+    "round": { "use": "store", "do": "owner" }
+  }
+}

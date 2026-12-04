@@ -128,3 +128,20 @@ test('不存在的 artifact 与非法路由', async () => {
   assert.equal((await get(e, '/a/abc123')).status, 404);
   assert.equal((await handle(new Request('https://content.ex.com/c/abc123/v3/-/', { method: 'POST' }), e)).status, 405);
 });
+
+test('内置库转给主站', async () => {
+  const seen = [];
+  const fetcher = async (u, init) => {
+    seen.push(u);
+    return new Response('window.art={}', { status: 200, headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'public, max-age=300', 'Set-Cookie': 'x=1' } });
+  };
+  const e = env({ visibility: 'public', current: 3 });
+  const r = await handle(new Request('https://content.ex.com/_lib/art.js'), e, fetcher);
+  assert.equal(r.status, 200);
+  assert.equal(seen[0], 'https://art.ex.com/_lib/art.js');
+  assert.equal(r.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(r.headers.get('Set-Cookie'), null);
+  assert.equal(await r.text(), 'window.art={}');
+  assert.equal((await handle(new Request('https://content.ex.com/_lib/a/../../admin'), e, fetcher)).status, 404);
+  assert.equal(seen.length, 1);
+});

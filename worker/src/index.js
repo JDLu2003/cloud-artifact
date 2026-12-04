@@ -120,10 +120,32 @@ function ext(p) {
 }
 
 const ROUTE = /^\/c\/([A-Za-z0-9]{1,32})\/v([0-9]{1,9})\/([^/]+)(?:\/(.*))?$/;
+const LIB = /^\/_lib\/[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/;
 
-export async function handle(req, env) {
+// lib 把内置前端库（/_lib/）转给主站：页面用相对路径 /_lib/xxx 时，在内容域名下也能加载。
+async function lib(req, env, url, fetcher) {
+  if (!LIB.test(url.pathname) || url.pathname.includes('..')) return text(404, 'not found');
+  const st = await settings(env);
+  if (!st.public_url) return text(404, 'not found');
+  const up = await fetcher(st.public_url.replace(/\/$/, '') + url.pathname, {
+    method: req.method,
+    headers: req.headers.has('If-None-Match') ? { 'If-None-Match': req.headers.get('If-None-Match') } : {},
+    cf: { cacheEverything: true },
+  });
+  const h = new Headers();
+  for (const k of ['Content-Type', 'Content-Length', 'ETag', 'Last-Modified', 'Cache-Control']) {
+    if (up.headers.has(k)) h.set(k, up.headers.get(k));
+  }
+  h.set('Access-Control-Allow-Origin', '*');
+  h.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  h.set('X-Content-Type-Options', 'nosniff');
+  return new Response(req.method === 'HEAD' || up.status === 304 ? null : up.body, { status: up.status, headers: h });
+}
+
+export async function handle(req, env, fetcher = fetch) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return text(405, 'method not allowed');
   const url = new URL(req.url);
+  if (url.pathname.startsWith('/_lib/')) return lib(req, env, url, fetcher);
   const m = ROUTE.exec(url.pathname);
   if (!m) return text(404, 'not found');
   const [, id, verS, tok] = m;

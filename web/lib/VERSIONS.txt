@@ -7,3 +7,5 @@ katex            0.16.11  katex/katex.min.js, katex.min.css, auto-render.min.js,
 highlight.js     11.10.0  highlight/highlight.min.js, styles/github(-dark).min.css
 lucide           0.460.0  lucide/lucide.min.js
 htm (preact)     3.1.1    preact/htm-preact.module.js（管理后台使用）
+
+art.js 是本项目自己的页面运行库（连接、组件），不属于上面的第三方库，随服务一起更新，缓存 5 分钟。

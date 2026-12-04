@@ -1,0 +1,6 @@
+{
+  "connections": {
+    "checks": "store",
+    "inbox": "inbox"
+  }
+}

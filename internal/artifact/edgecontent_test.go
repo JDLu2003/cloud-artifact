@@ -13,12 +13,13 @@ import (
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
 	"vps-artifact/internal/store"
+	"vps-artifact/internal/store/sqlite"
 )
 
 func newR2Service(t *testing.T) (*Service, Actor, *s3test.Fake) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(filepath.Join(dir, "db"))
+	st, err := sqlite.Open(filepath.Join(dir, "db"))
 	if err != nil {
 		t.Fatal(err)
 	}

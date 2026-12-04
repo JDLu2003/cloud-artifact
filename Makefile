@@ -1,17 +1,21 @@
 VERSION ?= 0.1.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
-.PHONY: check build run test vet linux docker clean worker-test worker-deploy
+.PHONY: check build run test vet linux docker clean worker-test js-test worker-deploy
 
 # 本地与 CI 运行同一条检查命令
 check:
 	@test -z "$$(gofmt -l .)" || (echo "以下文件需要 gofmt:"; gofmt -l .; exit 1)
 	go vet ./...
 	go test -race -count=1 ./...
-	@if command -v node >/dev/null; then $(MAKE) --no-print-directory worker-test; else echo "未安装 node，跳过 Worker 测试"; fi
+	@if command -v node >/dev/null; then $(MAKE) --no-print-directory worker-test js-test; else echo "未安装 node，跳过 Worker 和页面运行库的测试"; fi
 
 worker-test:
 	node --test worker/test/*.test.mjs
+
+# 页面运行库 web/lib/art.js
+js-test:
+	node --test --test-timeout=20000 test/*.test.mjs
 
 # 部署内容 Worker（运维操作，不在 CI 里执行）。参数都从命令行或环境变量传入，不写进仓库：
 #   make worker-deploy DOMAIN=content.example.com BUCKET=<R2 桶名> [PREFIX=<与 ARTIFACT_S3_PREFIX 相同>]

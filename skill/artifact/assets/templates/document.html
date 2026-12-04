@@ -91,10 +91,10 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
       <div class="meta"><span>基础架构组 林栩</span><span>2026 年 10 月 16 日</span></div>
     </header>
 
-    <h2 id="why">为什么要迁移</h2>
+    <h2 id="why">迁移的原因</h2>
     <p>第二季度发生了 4 次登录失败事故，原因都是单机 Redis 在晚高峰 CPU 打满后无响应，合计影响约 3.1 万次登录。单机已经是最高配置，无法继续垂直扩容。</p>
 
-    <h2 id="how">新架构怎么工作</h2>
+    <h2 id="how">新架构的工作方式</h2>
     <p>应用服务按会话 ID 的哈希值把请求分到三个分片之一。分片未命中时回源 PostgreSQL，读到的结果写回对应分片。任何一个分片宕机，只影响约三分之一的会话，并会自动切换到它的副本。</p>
     <figure>
       <svg viewBox="0 0 680 220" role="img" aria-label="应用服务按会话哈希访问三个分片，未命中时回源 PostgreSQL">

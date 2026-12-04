@@ -28,6 +28,7 @@ import (
 	"github.com/JDLu2003/vps-cluster/s3"
 
 	"vps-artifact/internal/blob"
+	"vps-artifact/internal/httpapi"
 )
 
 func clusterEnabled() bool { return strings.TrimSpace(os.Getenv("CLUSTER_SEED")) != "" }
@@ -208,21 +209,27 @@ func r2Config(a *app) (s3.Config, bool) {
 	return cfg, cfg.Valid()
 }
 
-// newBackup 返回数据库快照备份任务（文件本身已即时写入 R2，不需要另外备份）。
-// 有写入就在 1 分钟内备份，另外每 6 小时兜底一次；快照按小时保留 48 份。
+// newBackup 返回控制元数据库的快照备份任务（文件本身已即时写入 R2，不需要另外备份）。
+// 有写入后等 ARTIFACT_BACKUP_DELAY（默认 1 分钟）再备份，另外每 6 小时兜底一次；
+// 快照按小时命名，保留 ARTIFACT_BACKUP_KEEP 份（默认 48）。运行数据的备份见 runtime_backup.go。
 func newBackup(a *app, isWriter func() bool) *backup.Runner {
 	return &backup.Runner{
 		Service: "artifact", Source: a.store, IsWriter: isWriter,
-		Debounce: time.Minute, Keep: 48,
+		Debounce: a.cfg.BackupDelay, Keep: a.cfg.BackupKeep,
 		Config: func() (s3.Config, bool) { return r2Config(a) },
 	}
 }
 
-// forwardWrites 把修改类请求转给写节点执行。
+// forwardWrites 把修改类请求，以及读写运行数据的请求（运行数据只在写节点上），转给写节点执行。
 func forwardWrites(n *cluster.Node, h http.Handler, clientIP func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
-			!cluster.Forwarded(r) && !n.IsWriter() {
+		write := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+		data := httpapi.RuntimeDataPath(r.URL.Path)
+		if (write || data) && !cluster.Forwarded(r) && !n.IsWriter() {
+			if data {
+				// 推送和长轮询会持续很久，不受本机写超时限制
+				http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			}
 			n.ProxyToWriter(w, r, clientIP(r))
 			return
 		}

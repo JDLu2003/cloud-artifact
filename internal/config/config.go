@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -34,6 +35,13 @@ type Config struct {
 	S3SecretKey string
 	S3Region    string
 	S3Prefix    string
+
+	// 备份到对象存储（配置了 S3 时）。控制元数据有写入后等 BackupDelay 再备份（另外每 6 小时兜底一次），保留 BackupKeep 份。
+	// 运行数据每隔 RuntimeBackupInterval 检查一次，有新写入才备份，保留 RuntimeBackupKeep 份；间隔为 0 表示不备份。
+	BackupDelay           time.Duration
+	BackupKeep            int
+	RuntimeBackupInterval time.Duration
+	RuntimeBackupKeep     int
 }
 
 // S3Enabled 表示文件内容是否存放在对象存储。
@@ -56,6 +64,22 @@ func envInt(key string, def int64) int64 {
 		return def
 	}
 	return n
+}
+
+// envDuration 读取时长，如 30m、24h；off 或 0 为 0。
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	v := strings.ToLower(env(key, ""))
+	switch v {
+	case "":
+		return def, nil
+	case "off", "0", "false", "no":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%s 应当是时长（如 30m、24h）或 off，得到 %q", key, v)
+	}
+	return d, nil
 }
 
 func envBool(key string, def bool) bool {
@@ -92,6 +116,21 @@ func Load() (*Config, error) {
 		S3SecretKey:       env("ARTIFACT_S3_SECRET_KEY", ""),
 		S3Region:          env("ARTIFACT_S3_REGION", "auto"),
 		S3Prefix:          env("ARTIFACT_S3_PREFIX", ""),
+		BackupKeep:        int(envInt("ARTIFACT_BACKUP_KEEP", 48)),
+		RuntimeBackupKeep: int(envInt("ARTIFACT_RUNTIME_BACKUP_KEEP", 3)),
+	}
+	var err error
+	if c.BackupDelay, err = envDuration("ARTIFACT_BACKUP_DELAY", time.Minute); err != nil {
+		return nil, err
+	}
+	if c.RuntimeBackupInterval, err = envDuration("ARTIFACT_RUNTIME_BACKUP_INTERVAL", 24*time.Hour); err != nil {
+		return nil, err
+	}
+	if c.RuntimeBackupInterval > 0 && c.RuntimeBackupInterval < time.Minute {
+		return nil, fmt.Errorf("ARTIFACT_RUNTIME_BACKUP_INTERVAL 至少 1m")
+	}
+	if c.BackupKeep < 1 || c.RuntimeBackupKeep < 1 {
+		return nil, fmt.Errorf("ARTIFACT_BACKUP_KEEP 和 ARTIFACT_RUNTIME_BACKUP_KEEP 至少为 1")
 	}
 	if _, err := url.ParseRequestURI(c.PublicURL); err != nil {
 		return nil, fmt.Errorf("ARTIFACT_PUBLIC_URL 无效：%w", err)

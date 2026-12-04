@@ -1,4 +1,4 @@
-package store
+package sqlite
 
 // 多机复制：所有写入都变成"语句批次"（SQL + 参数），提交给集群后在每台机器上按同样顺序执行。
 // 本文件同时实现 cluster.FSM（Apply / Applied / Snapshot / Restore）。
@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"vps-artifact/internal/store"
 
 	sqlite "modernc.org/sqlite"
 )
@@ -110,9 +111,6 @@ type execResult struct {
 func (r execResult) LastInsertId() (int64, error) { return r.LastID, nil }
 func (r execResult) RowsAffected() (int64, error) { return r.Rows, nil }
 
-// ErrConflict 表示批次在执行时与试执行的结果不一致（通常是并发修改）。
-var ErrConflict = errors.New("数据已被并发修改，请重试")
-
 const appliedKey = "cluster.applied"
 
 // replication 是 Store 中与复制相关的状态。
@@ -123,7 +121,8 @@ type replication struct {
 	applied uint64
 	appMu   sync.RWMutex
 
-	onApply func() // 每个批次执行成功后调用（例如触发备份）
+	cbMu    sync.Mutex
+	onApply []func() // 每个批次执行成功后调用（例如触发备份、推送运行数据的事件）
 
 	pendMu    sync.Mutex
 	pendViews map[string]int64
@@ -135,8 +134,12 @@ type keyTouch struct {
 	ip string
 }
 
-// OnApply 设置批次执行成功后的回调（异步调用）。
-func (s *Store) OnApply(fn func()) { s.rep.onApply = fn }
+// OnApply 添加批次执行成功后的回调（异步调用）。在启动服务前设置。
+func (s *Store) OnApply(fn func()) {
+	s.rep.cbMu.Lock()
+	s.rep.onApply = append(s.rep.onApply, fn)
+	s.rep.cbMu.Unlock()
+}
 
 // SetApplier 设置集群提交入口；为空时直接在本地执行（单机、测试）。
 func (s *Store) SetApplier(a Applier) {
@@ -147,7 +150,7 @@ func (s *Store) SetApplier(a Applier) {
 
 func (s *Store) loadApplied() error {
 	v, err := s.GetKV(appliedKey)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		s.setApplied(0)
 		return nil
 	}
@@ -189,8 +192,8 @@ func (s *Store) submit(ctx context.Context, b batch) (execResult, error) {
 		out, err = ap.Apply(ctx, raw)
 	}
 	if err != nil {
-		if err.Error() == ErrConflict.Error() {
-			return execResult{}, ErrConflict
+		if err.Error() == store.ErrConflict.Error() {
+			return execResult{}, store.ErrConflict
 		}
 		return execResult{}, err
 	}
@@ -282,7 +285,7 @@ func (s *Store) Apply(pos uint64, raw []byte) ([]byte, error) {
 		res.LastID, _ = r.LastInsertId()
 		if st.Expect >= 0 && res.Rows != st.Expect {
 			tx.Rollback()
-			return nil, s.markApplied(pos, ErrConflict)
+			return nil, s.markApplied(pos, store.ErrConflict)
 		}
 	}
 	if _, err := tx.Exec(`INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, appliedKey, strconv.FormatUint(pos, 10)); err != nil {
@@ -293,7 +296,10 @@ func (s *Store) Apply(pos uint64, raw []byte) ([]byte, error) {
 		return nil, s.fatal(err)
 	}
 	s.setApplied(pos)
-	if fn := s.rep.onApply; fn != nil {
+	s.rep.cbMu.Lock()
+	cbs := s.rep.onApply
+	s.rep.cbMu.Unlock()
+	for _, fn := range cbs {
 		go fn()
 	}
 	out, _ := json.Marshal(res)

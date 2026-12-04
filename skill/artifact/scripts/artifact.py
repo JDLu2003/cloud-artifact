@@ -480,6 +480,131 @@ SKILL_REPO = "JDLu2003/cloud-artifact"  # 技能发布在这个 GitHub 仓库的
 SKILL_REF = "main"
 
 
+# ---------- 运行数据（连接、事件、收件箱、参与者） ----------
+
+ROLE_ZH = {"owner": "所有者", "member": "成员", "guest": "访客", "reader": "读者", "author": "记录的作者"}
+
+
+def rt_path(aid, rest=""):
+    return "/api/v1/artifacts/" + urllib.parse.quote(aid) + rest
+
+
+def jline(v):
+    print(json.dumps(v, ensure_ascii=False), flush=True)
+
+
+def cmd_describe(a):
+    d = call("GET", rt_path(a.id, "/connections"))
+    if a.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        return
+    art, me = d["artifact"], d["me"]
+    print("%s（%s，v%d）  你：%s" % (art["title"], art["id"], art["version"], ROLE_ZH.get(me["role"], me["role"])))
+    if not d.get("declared"):
+        print("没有声明连接：版本里没有 artifact.json。")
+        return
+    print("事件序号：%d（art watch %s --since %d 续读）" % (d["last_seq"], art["id"], d["last_seq"]))
+    for c in d["connections"]:
+        print("\n%s ← %s：%s" % (c["name"], c["use"], c["doc"]))
+        if c.get("state"):
+            print("  状态：%s" % c["state"])
+        if not c.get("can_read"):
+            print("  （你不能读取）")
+        for act in c["actions"]:
+            who = ROLE_ZH.get(act.get("role") or "", act.get("role") or "")
+            print("  %-7s %s  [%s%s]" % (act["name"], act["doc"], who, "" if act["can"] else "，你不能用"))
+            if act["can"]:
+                print("          %s" % act["cli"])
+
+
+def cmd_get(a):
+    jline(call("GET", rt_path(a.id, "/connections/" + urllib.parse.quote(a.connection))))
+
+
+def cmd_do(a):
+    conn, _, action = a.action.partition(".")
+    if not conn or not action:
+        die("动作写成 <连接>.<动作>，例如 tasks.add")
+    try:
+        args = json.loads(a.args) if a.args else {}
+    except ValueError as e:
+        die("参数不是合法的 JSON：%s" % e)
+    if not isinstance(args, dict):
+        die("参数应是 JSON 对象，例如 '{\"title\":\"校对\"}'")
+    res = call("POST", rt_path(a.id, "/connections/%s/%s" % (urllib.parse.quote(conn), urllib.parse.quote(action))),
+               {"args": args, "note": a.note or ""})
+    jline(res)
+
+
+def cmd_watch(a):
+    since = a.since
+    while True:
+        wait = 25 if a.follow else 0
+        try:
+            res = request("GET", rt_path(a.id, "/events?since=%d&wait=%d" % (since, wait)), timeout=wait + 20)
+        except APIError as e:
+            call_error(e)
+        if res.get("gap"):
+            print("提示：序号 %d 之后有事件已被清理，先用 art get 读取当前状态。" % since, file=sys.stderr)
+        for ev in res.get("events", []):
+            jline(ev)
+        since = res.get("last_seq", since)
+        if res.get("more"):
+            continue
+        if not a.follow:
+            print("最新序号：%d" % since, file=sys.stderr)
+            return
+
+
+def cmd_inbox(a):
+    try:
+        res = request("GET", "/api/v1/inbox?wait=%d" % a.wait, timeout=a.wait + 20)
+    except APIError as e:
+        call_error(e)
+    items = res.get("items", [])
+    if a.json:
+        print(json.dumps(items, ensure_ascii=False, indent=2))
+        return
+    if not items:
+        print("收件箱是空的。")
+        return
+    for it in items:
+        print("#%d  %s（%s）  %s 交付于 %s" % (it["id"], it["title"], it["artifact"], it["_by"]["name"], fmt_time(it["_at"])))
+        print("    " + it["text"].replace("\n", "\n    "))
+        if it.get("refs"):
+            print("    涉及：%s" % json.dumps(it["refs"], ensure_ascii=False))
+        print("    完成后：%s" % it["done"])
+
+
+def cmd_share(a):
+    base = rt_path(a.id)
+    if a.member:
+        res = call("POST", base + "/participants", {"user": a.member, "role": a.role})
+        p = res["participant"]
+        print("已添加 %s，角色：%s" % (p["name"], ROLE_ZH.get(p["role"], p["role"])))
+        return
+    if a.guest:
+        res = call("POST", base + "/participants", {"guest": True, "name": a.name or ""})
+        print(res["url"])
+        print("访客打开链接、填上名字即可加入。%s" % ("这个链接只能用一次。" if a.name else ""), file=sys.stderr)
+        return
+    if a.remove:
+        call("DELETE", base + "/participants/" + urllib.parse.quote(a.remove))
+        print("已移除 %s" % a.remove)
+        return
+    if a.revoke:
+        call("DELETE", base + "/invites/" + urllib.parse.quote(a.revoke))
+        print("已作废邀请 %s" % a.revoke)
+        return
+    res = call("GET", base + "/participants")
+    print("所有者：%s" % res["owner"])
+    for p in res["participants"]:
+        print("%-14s %-6s %s" % (p["id"], ROLE_ZH.get(p["role"], p["role"]), p["name"]))
+    for i in res["invites"]:
+        state = "已使用" if i["used_up"] else "已加入 %d 人" % i["uses"]
+        print("邀请 %s  %s  %s\n  %s" % (i["id"], i["name"] or "通用", state, i["url"]))
+
+
 def github_skill_tarball():
     """从 GitHub 下载仓库源码包，只取 skill/artifact，改写成以 artifact/ 开头的包。失败返回 None。"""
     url = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (SKILL_REPO, SKILL_REF)
@@ -611,6 +736,44 @@ def main():
     s.add_argument("id")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_delete)
+
+    s = sub.add_parser("describe", help="列出 artifact 的连接、动作和你的权限")
+    s.add_argument("id")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_describe)
+
+    s = sub.add_parser("get", help="读取一个连接的当前状态（JSON）")
+    s.add_argument("id")
+    s.add_argument("connection")
+    s.set_defaults(fn=cmd_get)
+
+    s = sub.add_parser("do", help="执行动作：art do <ID> tasks.add '{\"title\":\"…\"}'")
+    s.add_argument("id")
+    s.add_argument("action", help="<连接>.<动作>")
+    s.add_argument("args", nargs="?", help="JSON 对象")
+    s.add_argument("--note", help="写进事件的说明，页面上能看到")
+    s.set_defaults(fn=cmd_do)
+
+    s = sub.add_parser("watch", help="按序号读取事件，每行一个 JSON")
+    s.add_argument("id")
+    s.add_argument("--since", type=int, default=0)
+    s.add_argument("--follow", action="store_true", help="持续等待新事件")
+    s.set_defaults(fn=cmd_watch)
+
+    s = sub.add_parser("inbox", help="列出页面交付给 agent、还没完成的事项")
+    s.add_argument("--wait", type=int, default=0, help="没有事项时最多等待的秒数（≤55）")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_inbox)
+
+    s = sub.add_parser("share", help="查看或管理参与者：账号成员、访客邀请链接")
+    s.add_argument("id")
+    s.add_argument("--member", metavar="用户名", help="把账号加为参与者")
+    s.add_argument("--role", choices=["member", "guest"], default="member")
+    s.add_argument("--guest", action="store_true", help="生成访客邀请链接")
+    s.add_argument("--name", help="与 --guest 合用：只给这个名字的人用一次")
+    s.add_argument("--remove", metavar="参与者ID")
+    s.add_argument("--revoke", metavar="邀请ID")
+    s.set_defaults(fn=cmd_share)
 
     s = sub.add_parser("libs", help="列出服务器内置的前端库")
     s.set_defaults(fn=cmd_libs)

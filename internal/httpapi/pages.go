@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"vps-artifact/internal/artifact"
+	"vps-artifact/internal/auth"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
 )
@@ -35,6 +36,7 @@ func (s *Server) contentURL(id string, ver int, tok, p string) string {
 
 // viewAccess 判断当前访问者能否看这个 artifact，并给出内容地址需要的令牌。
 // 返回 manage=true 表示所有者或管理员（可看历史、源码、对比）。
+// 私有 artifact 的参与者（成员、访客）和持有效邀请链接的人也能打开查看页。
 func (s *Server) viewAccess(r *http.Request, art *store.Artifact) (u *store.User, manage bool, ok bool) {
 	u, _ = s.sessionUser(r)
 	manage = canManage(u, art)
@@ -42,9 +44,60 @@ func (s *Server) viewAccess(r *http.Request, art *store.Artifact) (u *store.User
 		return u, false, false
 	}
 	if art.Visibility == "private" && !manage {
-		return u, false, false
+		return u, false, s.isParticipant(r, art, u) || s.validInvite(r, art)
 	}
 	return u, manage, true
+}
+
+func (s *Server) isParticipant(r *http.Request, art *store.Artifact, u *store.User) bool {
+	if u != nil && s.Store.IsParticipant(art.ID, u.ID) {
+		return true
+	}
+	if g := s.guestToken(r, art.ID); g != "" && s.RT != nil {
+		_, ok := s.RT.GuestWho(art, auth.HashToken(g))
+		return ok
+	}
+	return false
+}
+
+func (s *Server) validInvite(r *http.Request, art *store.Artifact) bool {
+	return s.validInviteToken(art, r.URL.Query().Get("invite"))
+}
+
+func (s *Server) validInviteToken(art *store.Artifact, tok string) bool {
+	if tok == "" || art.DeletedAt != nil {
+		return false
+	}
+	id, ok := s.Signer.VerifyInvite(art.ID, tok)
+	if !ok {
+		return false
+	}
+	_, err := s.Store.InviteByID(art.ID, id)
+	return err == nil
+}
+
+// viewRuntime 给查看页的运行数据中转准备参数。
+func (s *Server) viewRuntime(r *http.Request, art *store.Artifact, u *store.User) map[string]any {
+	secret := ""
+	if u != nil {
+		_, secret = s.sessionUser(r)
+	} else if g := s.guestToken(r, art.ID); g != "" {
+		secret = g
+	}
+	csrf := ""
+	if secret != "" {
+		csrf = s.Signer.CSRFToken(secret)
+	}
+	inv := ""
+	if s.validInvite(r, art) {
+		inv = r.URL.Query().Get("invite")
+	}
+	declared := false
+	if s.RT != nil {
+		d, _ := s.RT.Decl(art)
+		declared = d != nil
+	}
+	return map[string]any{"CSRF": csrf, "Invite": inv, "Declared": declared}
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
@@ -128,11 +181,18 @@ func (s *Server) pageView(w http.ResponseWriter, r *http.Request) {
 	if manage {
 		versions, _ = s.Store.Versions(art.ID)
 	}
+	page := "" // ?p= 打开包里的其他页面，例如多屏应用的大屏页
+	if p := r.URL.Query().Get("p"); p != "" {
+		if cp, err := artifact.CleanPath(p); err == nil {
+			page = cp
+		}
+	}
 	s.render(w, 200, "view.tmpl", map[string]any{
 		"A": art, "V": vinfo, "User": u, "Manage": manage, "Versions": versions,
-		"Src":    s.contentURL(art.ID, ver, tok, ""),
+		"Src":    s.contentURL(art.ID, ver, tok, page),
 		"IsHead": ver == art.CurrentVersion,
 		"Bare":   r.URL.Query().Has("bare"),
+		"RT":     s.viewRuntime(r, art, u),
 	})
 }
 

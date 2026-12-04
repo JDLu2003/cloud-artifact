@@ -1,5 +1,8 @@
-// Package store 封装 SQLite 数据访问。
-package store
+// Package sqlite 是 store 接口的 SQLite 实现。
+//
+// 控制元数据（Store）存在 artifact.db，写入经 replicate.go 的语句批次随集群复制；
+// 运行数据（Data）存在单独的 runtime.db，只写在本机（data.go）。
+package sqlite
 
 import (
 	"context"
@@ -10,22 +13,24 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"vps-artifact/internal/store"
 
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("not found")
-
+// Store 是 store.Store 的实现，同时实现 cluster.FSM（见 replicate.go）。
 type Store struct {
 	DB   *sql.DB
 	Path string
 
 	settingsMu    sync.RWMutex
-	settingsCache *Settings
+	settingsCache *store.Settings
 
 	rep    replication
 	cancel context.CancelFunc
 }
+
+var _ store.Store = (*Store)(nil)
 
 func now() int64 { return time.Now().Unix() }
 
@@ -35,14 +40,10 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "artifact.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(8000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openDB(path)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
-	db.SetConnMaxIdleTime(5 * time.Minute)
 	s := &Store{DB: db, Path: path}
 	if err := s.migrate(); err != nil {
 		db.Close()
@@ -169,19 +170,59 @@ CREATE TABLE kv(
   value TEXT NOT NULL
 );
 `,
+	// v2：artifact 的参与者和邀请（决定谁能访问，属于控制元数据；连接的记录和事件在 runtime.db）
+	`
+CREATE TABLE participants(
+  artifact_id TEXT NOT NULL,
+  pid TEXT NOT NULL,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL,
+  token_hash TEXT,
+  invite TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, pid)
+);
+CREATE UNIQUE INDEX participants_token ON participants(token_hash) WHERE token_hash IS NOT NULL;
+CREATE TABLE invites(
+  artifact_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  uses INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, id)
+);
+`,
 }
 
-func (s *Store) migrate() error {
+func (s *Store) migrate() error { return migrateDB(s.DB, migrations) }
+
+// openDB 打开一个 SQLite 文件：WAL、写事务立即加锁、外键约束。
+func openDB(path string) (*sql.DB, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(8000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	return db, nil
+}
+
+// migrateDB 按 PRAGMA user_version 依次执行尚未执行的迁移。
+func migrateDB(db *sql.DB, steps []string) error {
 	var ver int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
 		return err
 	}
-	for i := ver; i < len(migrations); i++ {
-		tx, err := s.DB.Begin()
+	for i := ver; i < len(steps); i++ {
+		tx, err := db.Begin()
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
+		if _, err := tx.Exec(steps[i]); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
@@ -201,7 +242,7 @@ func (s *Store) GetKV(key string) (string, error) {
 	var v string
 	err := s.DB.QueryRow(`SELECT value FROM kv WHERE key=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", store.ErrNotFound
 	}
 	return v, err
 }
@@ -220,4 +261,10 @@ func (s *Store) DBSize() int64 {
 		}
 	}
 	return total
+}
+
+// BackupTo 把数据库在线导出到一个新文件。
+func (s *Store) BackupTo(path string) error {
+	_, err := s.DB.Exec(`VACUUM INTO ?`, path)
+	return err
 }

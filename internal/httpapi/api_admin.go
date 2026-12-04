@@ -497,7 +497,7 @@ func (s *Server) adminUserPatch(w http.ResponseWriter, r *http.Request, a artifa
 		return
 	}
 	if p.Disabled != nil && *p.Disabled {
-		s.Store.Exec(`DELETE FROM sessions WHERE user_id=?`, id)
+		s.Store.DeleteUserSessions(id)
 	}
 	s.Store.Audit(&a.User.ID, nil, a.IP, "user.update", u.Name, "")
 	nu, _ := s.Store.UserByID(id)

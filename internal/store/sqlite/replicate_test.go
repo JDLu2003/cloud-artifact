@@ -1,9 +1,10 @@
-package store
+package sqlite
 
 import (
 	"bytes"
 	"context"
 	"testing"
+	"vps-artifact/internal/store"
 )
 
 func openTest(t *testing.T) *Store {
@@ -29,7 +30,7 @@ func (a *applier) Apply(_ context.Context, cmd []byte) ([]byte, error) {
 func TestBatchReplicationAndConflict(t *testing.T) {
 	p, r := openTest(t), openTest(t)
 	p.SetApplier(&applier{p, r})
-	u, err := p.CreateUser(NewUser{Name: "alice", PasswordHash: "h", Role: "admin"})
+	u, err := p.CreateUser(store.NewUser{Name: "alice", PasswordHash: "h", Role: "admin"})
 	if err != nil || u.ID != 1 {
 		t.Fatalf("CreateUser: %+v %v", u, err)
 	}
@@ -42,15 +43,20 @@ func TestBatchReplicationAndConflict(t *testing.T) {
 	if typ != "integer" {
 		t.Fatalf("created_at 类型 %s", typ)
 	}
-	// Tx：试执行中的 RowsAffected 检查生效，副本上执行一致
-	err = p.Tx(nil, func(tx *Tx) error {
-		if err := InsertArtifact(tx, &Artifact{ID: "a1", OwnerID: 1, Title: "t", Kind: "html", Entry: "index.html", Visibility: "private"}); err != nil {
-			return err
-		}
-		return UpsertFTS(tx, "a1", "t", "", "body")
+	// 发布：试执行中的 RowsAffected 检查生效，副本上执行一致
+	err = p.CommitVersion(context.Background(), store.NewVersion{
+		Artifact: store.Artifact{ID: "a1", OwnerID: 1, Title: "t", Kind: "html", Entry: "index.html", Visibility: "private"},
+		Create:   true, Version: store.Version{ArtifactID: "a1", Number: 1}, SearchText: "body",
 	})
 	if err != nil || !r.ArtifactExists("a1") {
-		t.Fatalf("Tx 未复制: %v", err)
+		t.Fatalf("发布未复制: %v", err)
+	}
+	// 当前版本已经不是 Prev：报冲突
+	err = p.CommitVersion(context.Background(), store.NewVersion{
+		Artifact: store.Artifact{ID: "a1", Title: "t"}, Prev: 0, Version: store.Version{ArtifactID: "a1", Number: 2},
+	})
+	if err != store.ErrConflict {
+		t.Fatalf("期望冲突，得到 %v", err)
 	}
 	// 副本状态被"偷偷"改动后，带期望行数的批次在副本上整体失败而不是部分写入
 	r.DB.Exec(`DELETE FROM artifacts WHERE id='a1'`)
@@ -78,7 +84,7 @@ func TestBatchReplicationAndConflict(t *testing.T) {
 
 func TestSnapshotRestore(t *testing.T) {
 	p, r := openTest(t), openTest(t)
-	if _, err := p.CreateUser(NewUser{Name: "bob", PasswordHash: "h", Role: "user"}); err != nil {
+	if _, err := p.CreateUser(store.NewUser{Name: "bob", PasswordHash: "h", Role: "user"}); err != nil {
 		t.Fatal(err)
 	}
 	st := p.Settings()

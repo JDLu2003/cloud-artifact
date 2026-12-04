@@ -20,7 +20,7 @@ type Warning struct {
 }
 
 type Input struct {
-	Files     map[string][]byte // 需要检查的文本文件（html/md/css/js/svg）
+	Files     map[string][]byte // 需要检查的文本文件（html/md/css/js/svg，以及声明文件 artifact.json）
 	AllPaths  map[string]bool   // 包内全部文件路径
 	Entry     string
 	Allowlist []string          // 允许的外部脚本/样式源，如 https://cdnjs.cloudflare.com
@@ -49,6 +49,7 @@ func Check(in Input) []Warning {
 			}
 		}
 	}
+	ws = append(ws, checkConnections(in)...)
 	rank := map[string]int{"error": 0, "warn": 1, "info": 2}
 	sort.SliceStable(ws, func(i, j int) bool { return rank[ws[i].Level] < rank[ws[j].Level] })
 	return ws
@@ -134,7 +135,7 @@ func checkHTML(file string, src []byte, in Input) []Warning {
 			ws = append(ws, Warning{Level: "info", Rule: "viewport-height", File: file,
 				Message: "用了 100vh 高度。首屏通常应按内容定高；全屏应用请用 html,body{height:100%}。"})
 		}
-		if !reDarkMode.Match(src) && !reColorScheme.Match(src) {
+		if !reDarkMode.Match(src) && !reColorScheme.Match(src) && !cssDeclaresDark(in) {
 			ws = append(ws, Warning{Level: "info", Rule: "no-dark-mode", File: file,
 				Message: "没有暗色主题。用颜色 token + prefers-color-scheme 提供暗色，或明确只做单一主题并写死背景色。"})
 		}
@@ -217,13 +218,19 @@ var (
 	reHeadQuant = regexp.MustCompile(`[一两二三四五六七八九十几]+` + quantUnits + `|\d+\s*` + quantUnits)
 )
 
+// 疑问句标题：带问号，或带疑问词（不加问号也算）。
+var reHeadQuestion = regexp.MustCompile(`[？?]|[吗呢]$|为什么|为何|如何|怎么|怎样|是否|能否|可否|什么|哪些|哪个|哪里|哪种|多少|要不要|该不该|(?i)^(why|how|what|when|where|which|who|is|are|do|does|can|should)\b.*\?$`)
+
 func checkHeadings(file string, hs []string) []Warning {
 	var ws []Warning
-	var emoji, colon, quant []string
+	var emoji, colon, quant, question []string
 	for _, h := range hs {
 		h = strings.TrimSpace(h)
 		if reEmojiStart.MatchString(h) {
 			emoji = append(emoji, h)
+		}
+		if reHeadQuestion.MatchString(h) {
+			question = append(question, h)
 		}
 		if reHeadQuant.MatchString(h) {
 			quant = append(quant, h)
@@ -235,6 +242,10 @@ func checkHeadings(file string, hs []string) []Warning {
 	if len(emoji) > 0 {
 		ws = append(ws, Warning{Level: "warn", Rule: "emoji-heading", File: file, Count: len(emoji),
 			Message: "标题以 emoji 开头。emoji 不承担信息，去掉；需要图标就用真正的图标或图示。", Examples: firstN(emoji, 3)})
+	}
+	if len(question) > 0 {
+		ws = append(ws, Warning{Level: "warn", Rule: "heading-question", File: file, Count: len(question),
+			Message: "标题是疑问句，或带“为什么”“怎么”“如何”“是否”“什么”这类疑问词（不加问号也算）。标题不用疑问句，重写。", Examples: firstN(question, 6)})
 	}
 	if len(quant) > 0 {
 		ws = append(ws, Warning{Level: "warn", Rule: "heading-quantifier", File: file, Count: len(quant),
@@ -343,4 +354,14 @@ func hasBigDataURI(src []byte, limit int) bool {
 		}
 		s = s[n:]
 	}
+}
+
+// cssDeclaresDark 判断包里的样式表是否提供了暗色主题（页面用外链 CSS 时）。
+func cssDeclaresDark(in Input) bool {
+	for p, b := range in.Files {
+		if strings.HasSuffix(strings.ToLower(p), ".css") && (reDarkMode.Match(b) || reColorScheme.Match(b)) {
+			return true
+		}
+	}
+	return false
 }

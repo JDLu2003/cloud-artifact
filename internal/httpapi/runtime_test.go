@@ -234,3 +234,23 @@ func TestRuntimeGuestAndStream(t *testing.T) {
 		t.Fatalf("removed guest can still read: %d", code)
 	}
 }
+
+func TestRuntimeDataPath(t *testing.T) {
+	for p, want := range map[string]bool{
+		"/api/v1/inbox":                              true,
+		"/api/v1/artifacts/A1/connections":           true,
+		"/api/v1/artifacts/A1/connections/tasks":     true,
+		"/api/v1/artifacts/A1/connections/tasks/add": true,
+		"/api/v1/artifacts/A1/events":                true,
+		"/api/v1/artifacts/A1/stream":                true,
+		"/api/v1/artifacts/A1/participants":          false,
+		"/api/v1/artifacts/A1":                       false,
+		"/api/v1/artifacts/A1/versions":              false,
+		"/a/A1":                                      false,
+		"/api/v1/artifacts/A1/connectionsx":          false,
+	} {
+		if got := RuntimeDataPath(p); got != want {
+			t.Errorf("RuntimeDataPath(%q) = %v", p, got)
+		}
+	}
+}

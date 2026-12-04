@@ -1,7 +1,7 @@
 // Package sqlite 是 store 接口的 SQLite 实现。
 //
 // 控制元数据（Store）存在 artifact.db，写入经 replicate.go 的语句批次随集群复制；
-// 运行数据（Data）的实现在 data.go。
+// 运行数据（Data）存在单独的 runtime.db，只写在本机（data.go）。
 package sqlite
 
 import (
@@ -40,14 +40,10 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "artifact.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(8000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openDB(path)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
-	db.SetConnMaxIdleTime(5 * time.Minute)
 	s := &Store{DB: db, Path: path}
 	if err := s.migrate(); err != nil {
 		db.Close()
@@ -174,46 +170,9 @@ CREATE TABLE kv(
   value TEXT NOT NULL
 );
 `,
-	// v2：运行数据（连接的记录、事件、参与者、邀请），跨版本保留
+	// v2：artifact 的参与者和邀请（决定谁能访问，属于控制元数据；连接的记录和事件在 runtime.db）
 	`
-CREATE TABLE rt_records(
-  artifact_id TEXT NOT NULL,
-  conn TEXT NOT NULL,
-  id INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  key TEXT,
-  data TEXT NOT NULL,
-  by_id TEXT NOT NULL,
-  by_name TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY(artifact_id, conn, id)
-);
-CREATE UNIQUE INDEX rt_records_key ON rt_records(artifact_id, conn, key) WHERE key IS NOT NULL;
-CREATE INDEX rt_records_kind ON rt_records(kind, artifact_id);
-CREATE TABLE rt_events(
-  id INTEGER PRIMARY KEY,
-  artifact_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  conn TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  action TEXT NOT NULL,
-  args TEXT NOT NULL,
-  result TEXT NOT NULL,
-  by_id TEXT NOT NULL,
-  by_name TEXT NOT NULL,
-  via TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT '',
-  ts INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX rt_events_seq ON rt_events(artifact_id, seq);
-CREATE TABLE rt_counters(
-  artifact_id TEXT NOT NULL,
-  conn TEXT NOT NULL,
-  next INTEGER NOT NULL,
-  PRIMARY KEY(artifact_id, conn)
-);
-CREATE TABLE rt_participants(
+CREATE TABLE participants(
   artifact_id TEXT NOT NULL,
   pid TEXT NOT NULL,
   role TEXT NOT NULL,
@@ -223,8 +182,8 @@ CREATE TABLE rt_participants(
   created_at INTEGER NOT NULL,
   PRIMARY KEY(artifact_id, pid)
 );
-CREATE UNIQUE INDEX rt_participants_token ON rt_participants(token_hash) WHERE token_hash IS NOT NULL;
-CREATE TABLE rt_invites(
+CREATE UNIQUE INDEX participants_token ON participants(token_hash) WHERE token_hash IS NOT NULL;
+CREATE TABLE invites(
   artifact_id TEXT NOT NULL,
   id TEXT NOT NULL,
   role TEXT NOT NULL,
@@ -237,17 +196,33 @@ CREATE TABLE rt_invites(
 `,
 }
 
-func (s *Store) migrate() error {
+func (s *Store) migrate() error { return migrateDB(s.DB, migrations) }
+
+// openDB 打开一个 SQLite 文件：WAL、写事务立即加锁、外键约束。
+func openDB(path string) (*sql.DB, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(8000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	return db, nil
+}
+
+// migrateDB 按 PRAGMA user_version 依次执行尚未执行的迁移。
+func migrateDB(db *sql.DB, steps []string) error {
 	var ver int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&ver); err != nil {
 		return err
 	}
-	for i := ver; i < len(migrations); i++ {
-		tx, err := s.DB.Begin()
+	for i := ver; i < len(steps); i++ {
+		tx, err := db.Begin()
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
+		if _, err := tx.Exec(steps[i]); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}

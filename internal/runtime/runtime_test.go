@@ -45,7 +45,12 @@ func newFixture(t *testing.T, declaration string) *fixture {
 		t.Fatal(err)
 	}
 	art, _ = st.ArtifactByID("A1")
-	r := New(st, sqlite.NewData(st), bl)
+	data, err := sqlite.OpenData(filepath.Join(dir, "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.Close() })
+	r := New(st, data, bl)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	r.Hub.Start(ctx)

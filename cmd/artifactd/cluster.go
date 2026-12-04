@@ -28,6 +28,7 @@ import (
 	"github.com/JDLu2003/vps-cluster/s3"
 
 	"vps-artifact/internal/blob"
+	"vps-artifact/internal/httpapi"
 )
 
 func clusterEnabled() bool { return strings.TrimSpace(os.Getenv("CLUSTER_SEED")) != "" }
@@ -218,11 +219,16 @@ func newBackup(a *app, isWriter func() bool) *backup.Runner {
 	}
 }
 
-// forwardWrites 把修改类请求转给写节点执行。
+// forwardWrites 把修改类请求，以及读写运行数据的请求（运行数据只在写节点上），转给写节点执行。
 func forwardWrites(n *cluster.Node, h http.Handler, clientIP func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
-			!cluster.Forwarded(r) && !n.IsWriter() {
+		write := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+		data := httpapi.RuntimeDataPath(r.URL.Path)
+		if (write || data) && !cluster.Forwarded(r) && !n.IsWriter() {
+			if data {
+				// 推送和长轮询会持续很久，不受本机写超时限制
+				http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			}
 			n.ProxyToWriter(w, r, clientIP(r))
 			return
 		}

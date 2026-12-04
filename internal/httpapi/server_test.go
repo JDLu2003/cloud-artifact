@@ -56,7 +56,12 @@ func setup(t *testing.T) *env {
 	cfg := &config.Config{DataDir: dir, MaxBodyMB: 16, AdminUser: "admin"}
 	signer := auth.NewSigner("test-secret")
 	svc := &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, Signer: signer, LibExists: LibExists(libFS)}
-	rt := runtime.New(st, sqlite.NewData(st), bl)
+	data, err := sqlite.OpenData(filepath.Join(dir, "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { data.Close() })
+	rt := runtime.New(st, data, bl)
 	hubCtx, hubStop := context.WithCancel(context.Background())
 	t.Cleanup(hubStop)
 	rt.Hub.Start(hubCtx)

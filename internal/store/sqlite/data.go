@@ -1,6 +1,9 @@
 package sqlite
 
-// 运行数据（store.Data）的 SQLite 实现：表 rt_records、rt_events、rt_counters。
+// 运行数据（store.Data）的 SQLite 实现：单独的数据库文件 runtime.db，只写在本机。
+//
+// 运行数据写得频繁，不经集群复制：多机时只有写节点使用它（相关请求都转给写节点），
+// 换写节点时由新的写节点从备份恢复（见 cmd/artifactd）。
 
 import (
 	"cmp"
@@ -8,13 +11,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"vps-artifact/internal/store"
 )
 
-// execer 是写事务里可用的操作，*Tx（经集群复制）和 *sql.Tx（本机）都满足。
+// execer 是写事务里可用的操作。
 type execer interface {
 	Exec(q string, args ...any) (sql.Result, error)
 	QueryRow(q string, args ...any) *sql.Row
@@ -23,23 +30,92 @@ type execer interface {
 
 // Data 是 store.Data 的实现。
 type Data struct {
-	db    *sql.DB
-	write func(ctx context.Context, fn func(execer) error) error
+	db   *sql.DB
+	path string
+	mu   sync.Mutex // 串行化写事务
 }
 
 var _ store.Data = (*Data)(nil)
 
-// NewData 把运行数据放在控制元数据的库里，写入随集群复制。
-func NewData(s *Store) *Data {
-	return &Data{db: s.DB, write: func(ctx context.Context, fn func(execer) error) error {
-		for attempt := 0; ; attempt++ {
-			err := s.Tx(ctx, func(tx *Tx) error { return fn(tx) })
-			if errors.Is(err, store.ErrConflict) && attempt < 3 {
-				continue
-			}
-			return err
-		}
-	}}
+var dataMigrations = []string{
+	`
+CREATE TABLE records(
+  artifact_id TEXT NOT NULL,
+  conn TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  key TEXT,
+  data TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  by_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, conn, id)
+);
+CREATE UNIQUE INDEX records_key ON records(artifact_id, conn, key) WHERE key IS NOT NULL;
+CREATE INDEX records_kind ON records(kind, artifact_id);
+CREATE TABLE events(
+  id INTEGER PRIMARY KEY,
+  artifact_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  conn TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT NOT NULL,
+  args TEXT NOT NULL,
+  result TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  by_name TEXT NOT NULL,
+  via TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  ts INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX events_seq ON events(artifact_id, seq);
+CREATE TABLE counters(
+  artifact_id TEXT NOT NULL,
+  conn TEXT NOT NULL,
+  next INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, conn)
+);
+`,
+}
+
+// OpenData 打开（必要时创建）运行数据库。
+func OpenData(path string) (*Data, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, err
+	}
+	db, err := openDB(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrateDB(db, dataMigrations); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("运行数据库迁移失败：%w", err)
+	}
+	return &Data{db: db, path: path}, nil
+}
+
+func (d *Data) Close() error { return d.db.Close() }
+
+// BackupTo 把运行数据库在线导出到一个新文件。
+func (d *Data) BackupTo(path string) error {
+	_, err := d.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
+// write 在本机的一个事务里执行 fn。
+func (d *Data) write(ctx context.Context, fn func(execer) error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 const recordCols = `artifact_id, conn, id, kind, key, data, by_id, by_name, created_at, updated_at`
@@ -79,7 +155,7 @@ func scanRecords(rows *sql.Rows, err error) ([]store.Record, error) {
 }
 
 func (d *Data) Records(artifactID, conn string) ([]store.Record, error) {
-	return scanRecords(d.db.Query(`SELECT `+recordCols+` FROM rt_records WHERE artifact_id=? AND conn=? ORDER BY id`, artifactID, conn))
+	return scanRecords(d.db.Query(`SELECT `+recordCols+` FROM records WHERE artifact_id=? AND conn=? ORDER BY id`, artifactID, conn))
 }
 
 const eventCols = `id, artifact_id, seq, conn, kind, action, args, result, by_id, by_name, via, note, ts`
@@ -104,21 +180,21 @@ func scanEvents(rows *sql.Rows, err error) ([]store.Event, error) {
 
 func (d *Data) LastSeq(artifactID string) (int64, error) {
 	var n sql.NullInt64
-	err := d.db.QueryRow(`SELECT MAX(seq) FROM rt_events WHERE artifact_id=?`, artifactID).Scan(&n)
+	err := d.db.QueryRow(`SELECT MAX(seq) FROM events WHERE artifact_id=?`, artifactID).Scan(&n)
 	return n.Int64, err
 }
 
 func (d *Data) EventsSince(artifactID string, seq int64, limit int) ([]store.Event, error) {
-	return scanEvents(d.db.Query(`SELECT `+eventCols+` FROM rt_events WHERE artifact_id=? AND seq>? ORDER BY seq LIMIT ?`, artifactID, seq, limit))
+	return scanEvents(d.db.Query(`SELECT `+eventCols+` FROM events WHERE artifact_id=? AND seq>? ORDER BY seq LIMIT ?`, artifactID, seq, limit))
 }
 
 func (d *Data) EventsAfter(pos int64, limit int) ([]store.Event, error) {
-	return scanEvents(d.db.Query(`SELECT `+eventCols+` FROM rt_events WHERE id>? ORDER BY id LIMIT ?`, pos, limit))
+	return scanEvents(d.db.Query(`SELECT `+eventCols+` FROM events WHERE id>? ORDER BY id LIMIT ?`, pos, limit))
 }
 
 func (d *Data) LastPos() (int64, error) {
 	var n sql.NullInt64
-	err := d.db.QueryRow(`SELECT MAX(id) FROM rt_events`).Scan(&n)
+	err := d.db.QueryRow(`SELECT MAX(id) FROM events`).Scan(&n)
 	return n.Int64, err
 }
 
@@ -132,7 +208,7 @@ func (d *Data) Find(f store.Filter) ([]store.Record, error) {
 		n := min(len(f.Artifacts), 500)
 		ids := f.Artifacts[:n]
 		f.Artifacts = f.Artifacts[n:]
-		q := `SELECT ` + recordCols + ` FROM rt_records WHERE kind=? AND artifact_id IN (?` + strings.Repeat(",?", n-1) + `)`
+		q := `SELECT ` + recordCols + ` FROM records WHERE kind=? AND artifact_id IN (?` + strings.Repeat(",?", n-1) + `)`
 		args := []any{f.Kind}
 		for _, id := range ids {
 			args = append(args, id)
@@ -158,7 +234,7 @@ func (d *Data) Find(f store.Filter) ([]store.Record, error) {
 }
 
 func (d *Data) ArtifactIDs() ([]string, error) {
-	rows, err := d.db.Query(`SELECT artifact_id FROM rt_records UNION SELECT artifact_id FROM rt_events ORDER BY 1`)
+	rows, err := d.db.Query(`SELECT artifact_id FROM records UNION SELECT artifact_id FROM events ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +259,7 @@ func (d *Data) Update(ctx context.Context, artifactID string, fn func(store.Data
 
 func (d *Data) Purge(artifactID string) error {
 	return d.write(context.Background(), func(x execer) error {
-		for _, t := range []string{"rt_records", "rt_events", "rt_counters"} {
+		for _, t := range []string{"records", "events", "counters"} {
 			if _, err := x.Exec(`DELETE FROM `+t+` WHERE artifact_id=?`, artifactID); err != nil {
 				return err
 			}
@@ -199,39 +275,39 @@ type dataTx struct {
 }
 
 func (t *dataTx) Get(conn string, id int64) (*store.Record, error) {
-	return scanRecord(t.x.QueryRow(`SELECT `+recordCols+` FROM rt_records WHERE artifact_id=? AND conn=? AND id=?`, t.aid, conn, id))
+	return scanRecord(t.x.QueryRow(`SELECT `+recordCols+` FROM records WHERE artifact_id=? AND conn=? AND id=?`, t.aid, conn, id))
 }
 
 func (t *dataTx) GetByKey(conn, key string) (*store.Record, error) {
-	return scanRecord(t.x.QueryRow(`SELECT `+recordCols+` FROM rt_records WHERE artifact_id=? AND conn=? AND key=?`, t.aid, conn, key))
+	return scanRecord(t.x.QueryRow(`SELECT `+recordCols+` FROM records WHERE artifact_id=? AND conn=? AND key=?`, t.aid, conn, key))
 }
 
 func (t *dataTx) Count(conn string) (int64, error) {
 	var n int64
-	err := t.x.QueryRow(`SELECT COUNT(*) FROM rt_records WHERE artifact_id=? AND conn=?`, t.aid, conn).Scan(&n)
+	err := t.x.QueryRow(`SELECT COUNT(*) FROM records WHERE artifact_id=? AND conn=?`, t.aid, conn).Scan(&n)
 	return n, err
 }
 
 func (t *dataTx) Bytes() (int64, error) {
 	var n int64
-	err := t.x.QueryRow(`SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM rt_records WHERE artifact_id=?`, t.aid).Scan(&n)
+	err := t.x.QueryRow(`SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM records WHERE artifact_id=?`, t.aid).Scan(&n)
 	return n, err
 }
 
 func (t *dataTx) Insert(rec *store.Record) error {
-	if _, err := t.x.Exec(`INSERT INTO rt_counters(artifact_id,conn,next) VALUES(?,?,1)
+	if _, err := t.x.Exec(`INSERT INTO counters(artifact_id,conn,next) VALUES(?,?,1)
 		ON CONFLICT(artifact_id,conn) DO UPDATE SET next=next+1`, t.aid, rec.Conn); err != nil {
 		return err
 	}
 	var id int64
-	if err := t.x.QueryRow(`SELECT next FROM rt_counters WHERE artifact_id=? AND conn=?`, t.aid, rec.Conn).Scan(&id); err != nil {
+	if err := t.x.QueryRow(`SELECT next FROM counters WHERE artifact_id=? AND conn=?`, t.aid, rec.Conn).Scan(&id); err != nil {
 		return err
 	}
 	var key any
 	if rec.Key != nil {
 		key = *rec.Key
 	}
-	if _, err := t.x.Exec(`INSERT INTO rt_records(artifact_id,conn,id,kind,key,data,by_id,by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := t.x.Exec(`INSERT INTO records(artifact_id,conn,id,kind,key,data,by_id,by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		t.aid, rec.Conn, id, rec.Kind, key, string(rec.Data), rec.ByID, rec.ByName, rec.CreatedAt, rec.UpdatedAt); err != nil {
 		return err
 	}
@@ -240,18 +316,18 @@ func (t *dataTx) Insert(rec *store.Record) error {
 }
 
 func (t *dataTx) Save(rec *store.Record) error {
-	_, err := t.x.Exec(`UPDATE rt_records SET data=?, updated_at=? WHERE artifact_id=? AND conn=? AND id=?`,
+	_, err := t.x.Exec(`UPDATE records SET data=?, updated_at=? WHERE artifact_id=? AND conn=? AND id=?`,
 		string(rec.Data), rec.UpdatedAt, t.aid, rec.Conn, rec.ID)
 	return err
 }
 
 func (t *dataTx) Delete(conn string, id int64) error {
-	_, err := t.x.Exec(`DELETE FROM rt_records WHERE artifact_id=? AND conn=? AND id=?`, t.aid, conn, id)
+	_, err := t.x.Exec(`DELETE FROM records WHERE artifact_id=? AND conn=? AND id=?`, t.aid, conn, id)
 	return err
 }
 
 func (t *dataTx) Clear(conn string) (int64, error) {
-	res, err := t.x.Exec(`DELETE FROM rt_records WHERE artifact_id=? AND conn=?`, t.aid, conn)
+	res, err := t.x.Exec(`DELETE FROM records WHERE artifact_id=? AND conn=?`, t.aid, conn)
 	if err != nil {
 		return 0, err
 	}
@@ -260,7 +336,7 @@ func (t *dataTx) Clear(conn string) (int64, error) {
 
 func (t *dataTx) Append(e *store.Event) error {
 	var seq int64
-	if err := t.x.QueryRow(`SELECT COALESCE(MAX(seq),0)+1 FROM rt_events WHERE artifact_id=?`, t.aid).Scan(&seq); err != nil {
+	if err := t.x.QueryRow(`SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE artifact_id=?`, t.aid).Scan(&seq); err != nil {
 		return err
 	}
 	args, res := string(e.Args), string(e.Result)
@@ -270,7 +346,7 @@ func (t *dataTx) Append(e *store.Event) error {
 	if res == "" {
 		res = "{}"
 	}
-	r, err := t.x.Exec(`INSERT INTO rt_events(artifact_id,seq,conn,kind,action,args,result,by_id,by_name,via,note,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+	r, err := t.x.Exec(`INSERT INTO events(artifact_id,seq,conn,kind,action,args,result,by_id,by_name,via,note,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.aid, seq, e.Conn, e.Kind, e.Action, args, res, e.ByID, e.ByName, e.Via, e.Note, e.TS)
 	if err != nil {
 		return err
@@ -281,6 +357,6 @@ func (t *dataTx) Append(e *store.Event) error {
 }
 
 func (t *dataTx) TrimEvents(seq int64) error {
-	_, err := t.x.Exec(`DELETE FROM rt_events WHERE artifact_id=? AND seq<=?`, t.aid, seq)
+	_, err := t.x.Exec(`DELETE FROM events WHERE artifact_id=? AND seq<=?`, t.aid, seq)
 	return err
 }

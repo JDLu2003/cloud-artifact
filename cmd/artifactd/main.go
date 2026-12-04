@@ -219,14 +219,22 @@ func serve() error {
 	}
 	adminFS, _ := fs.Sub(assets.FS, "web/admin")
 	viewerFS, _ := fs.Sub(assets.FS, "web/viewer")
-	rt := runtime.New(a.store, sqlite.NewData(a.store), a.blobs)
-	a.store.OnApply(rt.Hub.Changed)
+	// 运行数据单独一个库，只写在本机（多机时相关请求都转给写节点）
+	data, err := sqlite.OpenData(filepath.Join(a.cfg.DataDir, "runtime.db"))
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	rt := runtime.New(a.store, data, a.blobs)
 	hubCtx, hubStop := context.WithCancel(context.Background())
 	defer hubStop()
 	rt.Hub.Start(hubCtx)
 	srv := &httpapi.Server{
 		Cfg: a.cfg, Store: a.store, Svc: a.svc, Signer: a.signer, Limiter: auth.NewLimiter(), Metrics: metrics.New(),
 		Skill: pack, RT: rt, Version: Version, LibFS: a.libFS, AdminFS: adminFS, ViewerFS: viewerFS,
+	}
+	if node != nil {
+		srv.IsWriter = node.IsWriter
 	}
 	if err := srv.Init(); err != nil {
 		return err
@@ -678,7 +686,16 @@ func cmdBackup(args []string) error {
 	if err := a.store.BackupTo(args[0]); err != nil {
 		return err
 	}
-	fmt.Printf("数据库已备份到 %s。文件内容在 %s（或对象存储），请一并备份。\n", args[0], filepath.Join(a.cfg.DataDir, "blobs"))
+	rtTarget := strings.TrimSuffix(args[0], ".db") + "-runtime.db"
+	data, err := sqlite.OpenData(filepath.Join(a.cfg.DataDir, "runtime.db"))
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	if err := data.BackupTo(rtTarget); err != nil {
+		return err
+	}
+	fmt.Printf("控制元数据已备份到 %s，运行数据已备份到 %s。文件内容在 %s（或对象存储），请一并备份。\n", args[0], rtTarget, filepath.Join(a.cfg.DataDir, "blobs"))
 	return nil
 }
 

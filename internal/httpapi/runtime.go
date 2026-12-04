@@ -342,6 +342,9 @@ func (s *Server) rtStream(w http.ResponseWriter, r *http.Request, q *rtReq) {
 				return
 			}
 		case <-tick.C:
+			if !s.isWriter() {
+				return // 换了写节点：断开，页面重连后由新的写节点推送
+			}
 			a, err := s.Store.ArtifactByID(q.art.ID)
 			if err != nil || a.DeletedAt != nil {
 				send("closed", map[string]string{"reason": "artifact 已删除"})

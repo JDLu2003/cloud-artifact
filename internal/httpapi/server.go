@@ -34,6 +34,9 @@ type Server struct {
 	Skill   *skillpack.Pack
 	RT      *runtime.Runtime // 运行数据；命令行子命令里为空
 	Version string
+	// IsWriter 报告本机是不是写节点（单机时为空，视为是）。运行数据只在写节点上，
+	// 不再是写节点时，本机打开着的推送会断开，让页面重连到新的写节点。
+	IsWriter func() bool
 
 	LibFS    fs.FS // web/lib
 	AdminFS  fs.FS // web/admin
@@ -242,6 +245,22 @@ func longPoll(r *http.Request) bool {
 	p := r.URL.Path
 	return strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/events") || p == "/api/v1/inbox"
 }
+
+// RuntimeDataPath 判断请求是否读写运行数据（连接的状态、动作、事件、推送、收件箱）。
+// 运行数据只在写节点上，多机时这些请求不论方法都要转给写节点。
+func RuntimeDataPath(p string) bool {
+	if p == "/api/v1/inbox" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(p, "/api/v1/artifacts/")
+	if !ok {
+		return false
+	}
+	_, sub, ok := strings.Cut(rest, "/")
+	return ok && (sub == "connections" || strings.HasPrefix(sub, "connections/") || sub == "events" || sub == "stream")
+}
+
+func (s *Server) isWriter() bool { return s.IsWriter == nil || s.IsWriter() }
 
 func (s *Server) clientIP(r *http.Request) string {
 	if s.Cfg.TrustProxy {

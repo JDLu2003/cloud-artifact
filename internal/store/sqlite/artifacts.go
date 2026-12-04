@@ -232,7 +232,7 @@ func (s *Store) Purge(id string) error {
 		if _, err := tx.Exec(`DELETE FROM versions WHERE artifact_id=?`, id); err != nil {
 			return err
 		}
-		for _, t := range []string{"rt_participants", "rt_invites"} {
+		for _, t := range []string{"participants", "invites"} {
 			if _, err := tx.Exec(`DELETE FROM `+t+` WHERE artifact_id=?`, id); err != nil {
 				return err
 			}

@@ -21,7 +21,7 @@ func scanPart(r scanner) (*store.Participant, error) {
 }
 
 func (s *Store) Participants(artifactID string) ([]store.Participant, error) {
-	rows, err := s.DB.Query(`SELECT `+partCols+` FROM rt_participants WHERE artifact_id=? ORDER BY created_at, pid`, artifactID)
+	rows, err := s.DB.Query(`SELECT `+partCols+` FROM participants WHERE artifact_id=? ORDER BY created_at, pid`, artifactID)
 	if err != nil {
 		return nil, err
 	}
@@ -38,27 +38,27 @@ func (s *Store) Participants(artifactID string) ([]store.Participant, error) {
 }
 
 func (s *Store) Participant(artifactID, pid string) (*store.Participant, error) {
-	return scanPart(s.DB.QueryRow(`SELECT `+partCols+` FROM rt_participants WHERE artifact_id=? AND pid=?`, artifactID, pid))
+	return scanPart(s.DB.QueryRow(`SELECT `+partCols+` FROM participants WHERE artifact_id=? AND pid=?`, artifactID, pid))
 }
 
 func (s *Store) ParticipantByToken(artifactID, tokenHash string) (*store.Participant, error) {
-	return scanPart(s.DB.QueryRow(`SELECT `+partCols+` FROM rt_participants WHERE artifact_id=? AND token_hash=?`, artifactID, tokenHash))
+	return scanPart(s.DB.QueryRow(`SELECT `+partCols+` FROM participants WHERE artifact_id=? AND token_hash=?`, artifactID, tokenHash))
 }
 
 func (s *Store) IsParticipant(artifactID string, userID int64) bool {
 	var n int
-	s.DB.QueryRow(`SELECT 1 FROM rt_participants WHERE artifact_id=? AND pid=?`, artifactID, store.UserPID(userID)).Scan(&n)
+	s.DB.QueryRow(`SELECT 1 FROM participants WHERE artifact_id=? AND pid=?`, artifactID, store.UserPID(userID)).Scan(&n)
 	return n == 1
 }
 
 func (s *Store) PutParticipant(p store.Participant) error {
-	_, err := s.Exec(`INSERT INTO rt_participants(artifact_id,pid,role,name,invite,created_at) VALUES(?,?,?,?,?,?)
+	_, err := s.Exec(`INSERT INTO participants(artifact_id,pid,role,name,invite,created_at) VALUES(?,?,?,?,?,?)
 		ON CONFLICT(artifact_id,pid) DO UPDATE SET role=excluded.role`, p.ArtifactID, p.PID, p.Role, p.Name, p.Invite, p.CreatedAt)
 	return err
 }
 
 func (s *Store) RemoveParticipant(artifactID, pid string) error {
-	res, err := s.Exec(`DELETE FROM rt_participants WHERE artifact_id=? AND pid=?`, artifactID, pid)
+	res, err := s.Exec(`DELETE FROM participants WHERE artifact_id=? AND pid=?`, artifactID, pid)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func scanInvite(r scanner) (*store.Invite, error) {
 }
 
 func (s *Store) Invites(artifactID string) ([]store.Invite, error) {
-	rows, err := s.DB.Query(`SELECT `+inviteCols+` FROM rt_invites WHERE artifact_id=? ORDER BY created_at, id`, artifactID)
+	rows, err := s.DB.Query(`SELECT `+inviteCols+` FROM invites WHERE artifact_id=? ORDER BY created_at, id`, artifactID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *Store) Invites(artifactID string) ([]store.Invite, error) {
 }
 
 func (s *Store) InviteByID(artifactID, id string) (*store.Invite, error) {
-	return scanInvite(s.DB.QueryRow(`SELECT `+inviteCols+` FROM rt_invites WHERE artifact_id=? AND id=?`, artifactID, id))
+	return scanInvite(s.DB.QueryRow(`SELECT `+inviteCols+` FROM invites WHERE artifact_id=? AND id=?`, artifactID, id))
 }
 
 func (s *Store) CreateInvite(inv store.Invite, createdBy int64) error {
@@ -107,13 +107,13 @@ func (s *Store) CreateInvite(inv store.Invite, createdBy int64) error {
 	if createdBy != 0 {
 		by = createdBy
 	}
-	_, err := s.Exec(`INSERT INTO rt_invites(artifact_id,id,role,name,uses,created_by,created_at) VALUES(?,?,?,?,0,?,?)`,
+	_, err := s.Exec(`INSERT INTO invites(artifact_id,id,role,name,uses,created_by,created_at) VALUES(?,?,?,?,0,?,?)`,
 		inv.ArtifactID, inv.ID, inv.Role, inv.Name, by, inv.CreatedAt)
 	return err
 }
 
 func (s *Store) RevokeInvite(artifactID, id string) error {
-	res, err := s.Exec(`DELETE FROM rt_invites WHERE artifact_id=? AND id=?`, artifactID, id)
+	res, err := s.Exec(`DELETE FROM invites WHERE artifact_id=? AND id=?`, artifactID, id)
 	if err != nil {
 		return err
 	}
@@ -129,11 +129,11 @@ func (s *Store) JoinByInvite(p store.Participant, tokenHash string) error {
 		if tokenHash != "" {
 			th = tokenHash
 		}
-		if _, err := tx.Exec(`INSERT INTO rt_participants(artifact_id,pid,role,name,token_hash,invite,created_at) VALUES(?,?,?,?,?,?,?)
+		if _, err := tx.Exec(`INSERT INTO participants(artifact_id,pid,role,name,token_hash,invite,created_at) VALUES(?,?,?,?,?,?,?)
 			ON CONFLICT(artifact_id,pid) DO NOTHING`, p.ArtifactID, p.PID, p.Role, p.Name, th, p.Invite, p.CreatedAt); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE rt_invites SET uses=uses+1 WHERE artifact_id=? AND id=? AND (name='' OR uses=0)`, p.ArtifactID, p.Invite)
+		res, err := tx.Exec(`UPDATE invites SET uses=uses+1 WHERE artifact_id=? AND id=? AND (name='' OR uses=0)`, p.ArtifactID, p.Invite)
 		if err != nil {
 			return err
 		}

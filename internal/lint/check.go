@@ -20,7 +20,7 @@ type Warning struct {
 }
 
 type Input struct {
-	Files     map[string][]byte // 需要检查的文本文件（html/md/css/js/svg）
+	Files     map[string][]byte // 需要检查的文本文件（html/md/css/js/svg，以及声明文件 artifact.json）
 	AllPaths  map[string]bool   // 包内全部文件路径
 	Entry     string
 	Allowlist []string          // 允许的外部脚本/样式源，如 https://cdnjs.cloudflare.com
@@ -49,6 +49,7 @@ func Check(in Input) []Warning {
 			}
 		}
 	}
+	ws = append(ws, checkConnections(in)...)
 	rank := map[string]int{"error": 0, "warn": 1, "info": 2}
 	sort.SliceStable(ws, func(i, j int) bool { return rank[ws[i].Level] < rank[ws[j].Level] })
 	return ws
@@ -134,7 +135,7 @@ func checkHTML(file string, src []byte, in Input) []Warning {
 			ws = append(ws, Warning{Level: "info", Rule: "viewport-height", File: file,
 				Message: "用了 100vh 高度。首屏通常应按内容定高；全屏应用请用 html,body{height:100%}。"})
 		}
-		if !reDarkMode.Match(src) && !reColorScheme.Match(src) {
+		if !reDarkMode.Match(src) && !reColorScheme.Match(src) && !cssDeclaresDark(in) {
 			ws = append(ws, Warning{Level: "info", Rule: "no-dark-mode", File: file,
 				Message: "没有暗色主题。用颜色 token + prefers-color-scheme 提供暗色，或明确只做单一主题并写死背景色。"})
 		}
@@ -353,4 +354,14 @@ func hasBigDataURI(src []byte, limit int) bool {
 		}
 		s = s[n:]
 	}
+}
+
+// cssDeclaresDark 判断包里的样式表是否提供了暗色主题（页面用外链 CSS 时）。
+func cssDeclaresDark(in Input) bool {
+	for p, b := range in.Files {
+		if strings.HasSuffix(strings.ToLower(p), ".css") && (reDarkMode.Match(b) || reColorScheme.Match(b)) {
+			return true
+		}
+	}
+	return false
 }

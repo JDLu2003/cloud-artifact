@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"golang.org/x/crypto/bcrypt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
 	"vps-artifact/internal/metrics"
+	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
 )
@@ -53,8 +55,13 @@ func setup(t *testing.T) *env {
 	cfg := &config.Config{DataDir: dir, MaxBodyMB: 16, AdminUser: "admin"}
 	signer := auth.NewSigner("test-secret")
 	svc := &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, Signer: signer, LibExists: LibExists(libFS)}
+	rt := runtime.New(st, bl)
+	st.OnApply(rt.Hub.Changed)
+	hubCtx, hubStop := context.WithCancel(context.Background())
+	t.Cleanup(hubStop)
+	rt.Hub.Start(hubCtx)
 	srv := &Server{Cfg: cfg, Store: st, Svc: svc, Signer: signer, Limiter: auth.NewLimiter(), Metrics: metrics.New(),
-		Skill: pack, Version: "test", LibFS: libFS, AdminFS: adminFS, ViewerFS: viewerFS}
+		Skill: pack, RT: rt, Version: "test", LibFS: libFS, AdminFS: adminFS, ViewerFS: viewerFS}
 	if err := srv.Init(); err != nil {
 		t.Fatal(err)
 	}

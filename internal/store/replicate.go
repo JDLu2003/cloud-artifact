@@ -123,7 +123,8 @@ type replication struct {
 	applied uint64
 	appMu   sync.RWMutex
 
-	onApply func() // 每个批次执行成功后调用（例如触发备份）
+	cbMu    sync.Mutex
+	onApply []func() // 每个批次执行成功后调用（例如触发备份、推送运行数据的事件）
 
 	pendMu    sync.Mutex
 	pendViews map[string]int64
@@ -135,8 +136,12 @@ type keyTouch struct {
 	ip string
 }
 
-// OnApply 设置批次执行成功后的回调（异步调用）。
-func (s *Store) OnApply(fn func()) { s.rep.onApply = fn }
+// OnApply 添加批次执行成功后的回调（异步调用）。在启动服务前设置。
+func (s *Store) OnApply(fn func()) {
+	s.rep.cbMu.Lock()
+	s.rep.onApply = append(s.rep.onApply, fn)
+	s.rep.cbMu.Unlock()
+}
 
 // SetApplier 设置集群提交入口；为空时直接在本地执行（单机、测试）。
 func (s *Store) SetApplier(a Applier) {
@@ -293,7 +298,10 @@ func (s *Store) Apply(pos uint64, raw []byte) ([]byte, error) {
 		return nil, s.fatal(err)
 	}
 	s.setApplied(pos)
-	if fn := s.rep.onApply; fn != nil {
+	s.rep.cbMu.Lock()
+	cbs := s.rep.onApply
+	s.rep.cbMu.Unlock()
+	for _, fn := range cbs {
 		go fn()
 	}
 	out, _ := json.Marshal(res)

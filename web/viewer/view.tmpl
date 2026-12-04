@@ -16,13 +16,16 @@
     {{if gt .V.Number 1}}<a class="btn" href="/a/{{.A.ID}}/diff?from={{sub .V.Number 1}}&to={{.V.Number}}">对比</a>{{end}}
     <a class="btn hide-sm" href="/a/{{.A.ID}}/source?v={{.V.Number}}">源码</a>
     {{end}}
+    {{if and .Manage .RT.Declared}}<button class="btn" id="art-people" type="button">参与者</button>{{end}}
     <a class="btn outline" href="{{.Src}}" target="_blank" rel="noopener">新窗口打开</a>
   </nav>
 </header>
 {{if not .IsHead}}<div class="notice" role="status"><span>你正在看历史版本 v{{.V.Number}}，当前版本是 v{{.A.CurrentVersion}}。</span><a href="/a/{{.A.ID}}">回到当前版本</a><a href="/a/{{.A.ID}}/diff?from={{.V.Number}}&to={{.A.CurrentVersion}}">与当前版本对比</a><a href="/a/{{.A.ID}}/history">去历史页恢复</a></div>{{end}}
 {{if .A.DeletedAt}}<div class="notice" role="status">这个 artifact 在回收站里，只有所有者和管理员能看到。</div>{{end}}
 {{end}}
-<iframe src="{{.Src}}" title="{{.A.Title}}" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock" allow="fullscreen; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
+{{if .RT.Declared}}<div id="art-join" class="notice join" hidden></div><div id="art-live" class="notice" role="status" hidden></div>{{end}}
+<iframe src="{{.Src}}" title="{{.A.Title}}"{{if .RT.Declared}} data-art="{{.A.ID}}" data-ver="{{.V.Number}}" data-head="{{if .IsHead}}1{{end}}" data-csrf="{{.RT.CSRF}}" data-invite="{{.RT.Invite}}"{{end}} sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock" allow="fullscreen; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
+{{if and .Manage .RT.Declared}}<dialog id="art-people-dlg" class="people" aria-labelledby="art-people-h"></dialog>{{end}}
 <script src="/_viewer/viewer.js"></script>
 </body>
 </html>{{end}}

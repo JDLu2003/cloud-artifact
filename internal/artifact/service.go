@@ -16,6 +16,7 @@ import (
 	"vps-artifact/internal/auth"
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
+	"vps-artifact/internal/decl"
 	"vps-artifact/internal/lint"
 	"vps-artifact/internal/store"
 )
@@ -284,13 +285,21 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (*PublishResult,
 	for p, f := range manifest {
 		allPaths[p] = true
 		ext := strings.ToLower(path.Ext(p))
-		if (ext == ".html" || ext == ".htm" || ext == ".md" || ext == ".markdown" || (ext == ".svg" && p == entry)) && f.Size <= 3<<20 {
+		if ((ext == ".html" || ext == ".htm" || ext == ".md" || ext == ".markdown" || (ext == ".svg" && p == entry)) && f.Size <= 3<<20) ||
+			((ext == ".js" || ext == ".mjs" || ext == ".css") && f.Size <= 1<<20) || p == decl.File {
 			if b, ok := newBlobs[f.SHA256]; ok {
 				texts[p] = b
 			} else if b, err := s.Blobs.Read(f.SHA256); err == nil {
 				texts[p] = b
 			}
 		}
+	}
+	if src, ok := texts[decl.File]; ok {
+		if _, err := decl.Parse(src); err != nil {
+			return nil, errf(400, "bad_declaration", "%s", err.Error())
+		}
+	} else if _, ok := manifest[decl.File]; ok {
+		return nil, errf(400, "bad_declaration", "%s 读取失败", decl.File)
 	}
 	warnings := lint.Check(lint.Input{Files: texts, AllPaths: allPaths, Entry: entry, Allowlist: st.CDNAllowlist, LibExists: s.LibExists})
 

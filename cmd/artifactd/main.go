@@ -42,6 +42,7 @@ import (
 	"vps-artifact/internal/lint"
 
 	"vps-artifact/internal/metrics"
+	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
 )
@@ -217,9 +218,14 @@ func serve() error {
 	}
 	adminFS, _ := fs.Sub(assets.FS, "web/admin")
 	viewerFS, _ := fs.Sub(assets.FS, "web/viewer")
+	rt := runtime.New(a.store, a.blobs)
+	a.store.OnApply(rt.Hub.Changed)
+	hubCtx, hubStop := context.WithCancel(context.Background())
+	defer hubStop()
+	rt.Hub.Start(hubCtx)
 	srv := &httpapi.Server{
 		Cfg: a.cfg, Store: a.store, Svc: a.svc, Signer: a.signer, Limiter: auth.NewLimiter(), Metrics: metrics.New(),
-		Skill: pack, Version: Version, LibFS: a.libFS, AdminFS: adminFS, ViewerFS: viewerFS,
+		Skill: pack, RT: rt, Version: Version, LibFS: a.libFS, AdminFS: adminFS, ViewerFS: viewerFS,
 	}
 	if err := srv.Init(); err != nil {
 		return err

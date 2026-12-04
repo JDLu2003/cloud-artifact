@@ -89,6 +89,7 @@ select.btn { padding-right: 6px; border-color: var(--line-strong); background: v
   border-bottom: 1px solid var(--line);
 }
 .notice a { color: inherit; text-decoration: underline; }
+.notice[hidden] { display: none; }
 
 /* 查看页：工具栏 + 满屏 iframe */
 body.view { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
@@ -180,3 +181,22 @@ pre.prompt { background: var(--surface); border: 1px solid var(--line); border-r
 .msg { padding-block: 12vh 0; }
 .msg h2 { font-size: 22px; }
 footer.foot { color: var(--faint); font-size: 12px; padding-top: 40px; }
+
+/* 运行数据：加入提示、参与者 */
+.notice.join { background: var(--accent-soft); color: var(--fg); }
+.notice.join input { font: inherit; font-size: 13px; height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--fg); width: 11em; }
+.notice .err { color: var(--danger, #c0392b); }
+dialog.people { width: min(560px, calc(100vw - 24px)); max-height: min(640px, calc(100dvh - 48px)); border: 1px solid var(--line); border-radius: 10px; padding: 0; background: var(--surface); color: var(--fg); }
+dialog.people::backdrop { background: rgb(0 0 0 / .35); }
+.people-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.people-head h2 { margin: 0; font-size: 15px; }
+.people-body { padding: 12px 16px 16px; overflow: auto; }
+.people h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 6px; }
+.people h3:first-child { margin-top: 0; }
+.people-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.people-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.people .sub { color: var(--muted); font-size: 12px; }
+.people-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.people-form input, .people-form select { font: inherit; font-size: 13px; height: 32px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--fg); min-width: 0; flex: 1 1 9em; }
+.people-msg { font-size: 13px; color: var(--muted); min-height: 1.4em; margin-top: 8px; }
+.people code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }

@@ -169,6 +169,61 @@ CREATE TABLE kv(
   value TEXT NOT NULL
 );
 `,
+	// v2：运行数据（连接的记录、事件、参与者、邀请），跨版本保留
+	`
+CREATE TABLE rt_records(
+  artifact_id TEXT NOT NULL,
+  conn TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  key TEXT,
+  data TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  by_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, conn, id)
+);
+CREATE UNIQUE INDEX rt_records_key ON rt_records(artifact_id, conn, key) WHERE key IS NOT NULL;
+CREATE INDEX rt_records_kind ON rt_records(kind, artifact_id);
+CREATE TABLE rt_events(
+  id INTEGER PRIMARY KEY,
+  artifact_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  conn TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT NOT NULL,
+  args TEXT NOT NULL,
+  result TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  by_name TEXT NOT NULL,
+  via TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  ts INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX rt_events_seq ON rt_events(artifact_id, seq);
+CREATE TABLE rt_participants(
+  artifact_id TEXT NOT NULL,
+  pid TEXT NOT NULL,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL,
+  token_hash TEXT,
+  invite TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, pid)
+);
+CREATE UNIQUE INDEX rt_participants_token ON rt_participants(token_hash) WHERE token_hash IS NOT NULL;
+CREATE TABLE rt_invites(
+  artifact_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  uses INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, id)
+);
+`,
 }
 
 func (s *Store) migrate() error {

@@ -19,6 +19,7 @@ import (
 	"vps-artifact/internal/auth"
 	"vps-artifact/internal/config"
 	"vps-artifact/internal/metrics"
+	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
 )
@@ -31,6 +32,7 @@ type Server struct {
 	Limiter *auth.Limiter
 	Metrics *metrics.Collector
 	Skill   *skillpack.Pack
+	RT      *runtime.Runtime // 运行数据；命令行子命令里为空
 	Version string
 
 	LibFS    fs.FS // web/lib
@@ -125,6 +127,19 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/artifacts/{id}/versions/{n}", s.withKey(s.apiVersion))
 	m.HandleFunc("GET /api/v1/artifacts/{id}/versions/{n}/files/{path...}", s.withKey(s.apiVersionFile))
 	m.HandleFunc("GET /api/v1/artifacts/{id}/diff", s.withKey(s.apiDiff))
+
+	// 运行数据：页面经查看页（会话或访客 cookie）和 agent（API Key）共用
+	m.HandleFunc("GET /api/v1/artifacts/{id}/connections", s.withRuntime(s.rtDescribe))
+	m.HandleFunc("GET /api/v1/artifacts/{id}/connections/{name}", s.withRuntime(s.rtState))
+	m.HandleFunc("POST /api/v1/artifacts/{id}/connections/{name}/{action}", s.withRuntime(s.rtDo))
+	m.HandleFunc("GET /api/v1/artifacts/{id}/events", s.withRuntime(s.rtEvents))
+	m.HandleFunc("GET /api/v1/artifacts/{id}/stream", s.withRuntime(s.rtStream))
+	m.HandleFunc("GET /api/v1/artifacts/{id}/participants", s.withRuntime(s.rtParticipants))
+	m.HandleFunc("POST /api/v1/artifacts/{id}/participants", s.withRuntime(s.rtAddParticipant))
+	m.HandleFunc("DELETE /api/v1/artifacts/{id}/participants/{pid}", s.withRuntime(s.rtRemoveParticipant))
+	m.HandleFunc("DELETE /api/v1/artifacts/{id}/invites/{inv}", s.withRuntime(s.rtRevokeInvite))
+	m.HandleFunc("POST /api/v1/artifacts/{id}/join", s.rtJoin)
+	m.HandleFunc("GET /api/v1/inbox", s.withKey(s.apiInbox))
 	m.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &artifact.Error{Status: 404, Code: "not_found", Msg: "没有这个接口：" + r.Method + " " + r.URL.Path})
 	})
@@ -140,7 +155,10 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /a/{id}/diff", s.pageDiff)
 	m.HandleFunc("GET /a/{id}/source", s.pageSource)
 	m.HandleFunc("GET /c/{id}/{ver}/{tok}/{path...}", s.serveContent)
-	m.Handle("GET /_lib/", http.StripPrefix("/_lib/", s.staticHandler(s.LibFS, "public, max-age=604800, immutable")))
+	libs := http.StripPrefix("/_lib/", s.staticHandler(s.LibFS, "public, max-age=604800, immutable"))
+	runtimeLib := http.StripPrefix("/_lib/", s.staticHandler(s.LibFS, "public, max-age=300"))
+	m.Handle("GET /_lib/", libs)
+	m.Handle("GET /_lib/art.js", runtimeLib) // 本项目的运行库会随服务更新，不能长期缓存
 	m.Handle("GET /_viewer/", http.StripPrefix("/_viewer/", s.staticHandler(s.ViewerFS, "public, max-age=3600")))
 	m.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
@@ -177,6 +195,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap 让 http.ResponseController 能调整单个请求的写超时（推送和长轮询需要）。
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
@@ -201,7 +222,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			if !strings.HasPrefix(r.URL.Path, "/_lib/") && r.URL.Path != "/healthz" {
 				s.Metrics.Observe(sw.status, d)
 			}
-			if sw.status >= 500 || d > 2*time.Second {
+			if sw.status >= 500 || (d > 2*time.Second && !longPoll(r)) {
 				slog.Warn("request", "method", r.Method, "path", r.URL.Path, "status", sw.status, "ms", d.Milliseconds(), "ip", s.clientIP(r))
 			}
 		}()
@@ -214,6 +235,12 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		r.Body = http.MaxBytesReader(sw, r.Body, s.Cfg.MaxBodyMB<<20)
 		next.ServeHTTP(sw, r)
 	})
+}
+
+// longPoll 判断是不是推送或长轮询请求（耗时长是正常的）。
+func longPoll(r *http.Request) bool {
+	p := r.URL.Path
+	return strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/events") || p == "/api/v1/inbox"
 }
 
 func (s *Server) clientIP(r *http.Request) string {

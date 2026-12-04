@@ -29,49 +29,58 @@ func bearer(r *http.Request) string {
 // withKey 校验 API Key，并按用户限额限流。
 func (s *Server) withKey(h keyHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := bearer(r)
-		if tok == "" {
-			writeErr(w, &artifact.Error{Status: 401, Code: "unauthorized", Msg: "缺少 API Key。请在请求头加 Authorization: Bearer art_xxx"})
+		a, ok := s.keyActor(w, r)
+		if !ok {
 			return
 		}
-		ip := s.clientIP(r)
-		if s.Limiter.Blocked("badkey:"+ip, 30) {
-			writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: "无效凭据尝试过多，请稍后再试"})
-			return
-		}
-		var k *store.APIKey
-		err := errNotFound
-		if auth.LooksLikeKey(tok) {
-			k, err = s.Store.KeyByHash(auth.HashToken(tok))
-		}
-		if err != nil || !k.Active(time.Now().Unix()) {
-			s.Limiter.Allow("badkey:"+ip, 30)
-			msg := "API Key 无效"
-			if err == nil && k.RevokedAt != nil {
-				msg = "API Key 已被吊销"
-			} else if err == nil {
-				msg = "API Key 已过期"
-			}
-			writeErr(w, &artifact.Error{Status: 401, Code: "unauthorized", Msg: msg})
-			return
-		}
-		u, err := s.Store.UserByID(k.UserID)
-		if err != nil || u.Disabled {
-			writeErr(w, &artifact.Error{Status: 403, Code: "user_disabled", Msg: "该用户已被停用"})
-			return
-		}
-		q := u.Quota(s.Store.Settings())
-		if ok, wait := s.Limiter.Allow(fmt.Sprintf("key:%d", k.ID), q.ReqPerMin); !ok {
-			w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
-			writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: fmt.Sprintf("请求过于频繁（每分钟上限 %d 次），请 %d 秒后再试", q.ReqPerMin, int(wait.Seconds())+1)})
-			return
-		}
-		if k.LastUsedAt == nil || time.Now().Unix()-*k.LastUsedAt > 60 || k.LastIP != ip {
-			s.Store.TouchKey(k.ID, ip)
-		}
-		kid := k.ID
-		h(w, r, artifact.Actor{User: u, KeyID: &kid, IP: ip})
+		h(w, r, a)
 	}
+}
+
+// keyActor 校验 API Key 并限流；失败时已写好错误响应。
+func (s *Server) keyActor(w http.ResponseWriter, r *http.Request) (artifact.Actor, bool) {
+	tok := bearer(r)
+	if tok == "" {
+		writeErr(w, &artifact.Error{Status: 401, Code: "unauthorized", Msg: "缺少 API Key。请在请求头加 Authorization: Bearer art_xxx"})
+		return artifact.Actor{}, false
+	}
+	ip := s.clientIP(r)
+	if s.Limiter.Blocked("badkey:"+ip, 30) {
+		writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: "无效凭据尝试过多，请稍后再试"})
+		return artifact.Actor{}, false
+	}
+	var k *store.APIKey
+	err := errNotFound
+	if auth.LooksLikeKey(tok) {
+		k, err = s.Store.KeyByHash(auth.HashToken(tok))
+	}
+	if err != nil || !k.Active(time.Now().Unix()) {
+		s.Limiter.Allow("badkey:"+ip, 30)
+		msg := "API Key 无效"
+		if err == nil && k.RevokedAt != nil {
+			msg = "API Key 已被吊销"
+		} else if err == nil {
+			msg = "API Key 已过期"
+		}
+		writeErr(w, &artifact.Error{Status: 401, Code: "unauthorized", Msg: msg})
+		return artifact.Actor{}, false
+	}
+	u, err := s.Store.UserByID(k.UserID)
+	if err != nil || u.Disabled {
+		writeErr(w, &artifact.Error{Status: 403, Code: "user_disabled", Msg: "该用户已被停用"})
+		return artifact.Actor{}, false
+	}
+	q := u.Quota(s.Store.Settings())
+	if ok, wait := s.Limiter.Allow(fmt.Sprintf("key:%d", k.ID), q.ReqPerMin); !ok {
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		writeErr(w, &artifact.Error{Status: 429, Code: "rate_limited", Msg: fmt.Sprintf("请求过于频繁（每分钟上限 %d 次），请 %d 秒后再试", q.ReqPerMin, int(wait.Seconds())+1)})
+		return artifact.Actor{}, false
+	}
+	if k.LastUsedAt == nil || time.Now().Unix()-*k.LastUsedAt > 60 || k.LastIP != ip {
+		s.Store.TouchKey(k.ID, ip)
+	}
+	kid := k.ID
+	return artifact.Actor{User: u, KeyID: &kid, IP: ip}, true
 }
 
 // sessionUser 从 cookie 读取登录用户；未登录返回 nil。

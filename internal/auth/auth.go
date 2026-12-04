@@ -152,6 +152,20 @@ func (s *Signer) VerifyCSRF(sessionToken, tok string) bool {
 	return subtle.ConstantTimeCompare([]byte(tok), []byte(s.CSRFToken(sessionToken))) == 1
 }
 
+// InviteToken 生成访客邀请链接里的令牌，形如 <邀请 ID>.<签名>。由密钥派生，不需要保存。
+func (s *Signer) InviteToken(artifactID, inviteID string) string {
+	return inviteID + "." + s.mac("invite", artifactID, inviteID)
+}
+
+// VerifyInvite 校验邀请令牌，返回邀请 ID。
+func (s *Signer) VerifyInvite(artifactID, tok string) (string, bool) {
+	id, _, ok := strings.Cut(tok, ".")
+	if !ok || id == "" {
+		return "", false
+	}
+	return id, subtle.ConstantTimeCompare([]byte(tok), []byte(s.InviteToken(artifactID, id))) == 1
+}
+
 func FormatBytes(n int64) string {
 	switch {
 	case n >= 1<<30:

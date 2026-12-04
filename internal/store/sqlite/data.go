@@ -3,7 +3,8 @@ package sqlite
 // 运行数据（store.Data）的 SQLite 实现：单独的数据库文件 runtime.db，只写在本机。
 //
 // 运行数据写得频繁，不经集群复制：多机时只有写节点使用它（相关请求都转给写节点），
-// 换写节点时由新的写节点从备份恢复（见 cmd/artifactd）。
+// 按独立的策略备份；换写节点时，新的写节点在备份比本机新时从备份恢复（见 cmd/artifactd）。
+// 新旧比较用库里记录的最后写入时间（meta 表的 written_at）。
 
 import (
 	"cmp"
@@ -12,13 +13,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"vps-artifact/internal/store"
+
+	sqlite "modernc.org/sqlite"
 )
 
 // execer 是写事务里可用的操作。
@@ -30,9 +36,10 @@ type execer interface {
 
 // Data 是 store.Data 的实现。
 type Data struct {
-	db   *sql.DB
-	path string
-	mu   sync.Mutex // 串行化写事务
+	db      *sql.DB
+	path    string
+	mu      sync.Mutex   // 串行化写事务和恢复
+	written atomic.Int64 // 最后一次写入的时间（UnixNano），与 meta 表一致
 }
 
 var _ store.Data = (*Data)(nil)
@@ -76,6 +83,10 @@ CREATE TABLE counters(
   next INTEGER NOT NULL,
   PRIMARY KEY(artifact_id, conn)
 );
+CREATE TABLE meta(
+  key TEXT PRIMARY KEY,
+  value INTEGER NOT NULL
+);
 `,
 }
 
@@ -92,8 +103,19 @@ func OpenData(path string) (*Data, error) {
 		db.Close()
 		return nil, fmt.Errorf("运行数据库迁移失败：%w", err)
 	}
-	return &Data{db: db, path: path}, nil
+	d := &Data{db: db, path: path}
+	d.written.Store(readWrittenAt(db))
+	return d, nil
 }
+
+func readWrittenAt(db *sql.DB) int64 {
+	var n int64
+	db.QueryRow(`SELECT value FROM meta WHERE key='written_at'`).Scan(&n)
+	return n
+}
+
+// WrittenAt 返回最后一次写入的时间（UnixNano），从未写入时为 0。
+func (d *Data) WrittenAt() int64 { return d.written.Load() }
 
 func (d *Data) Close() error { return d.db.Close() }
 
@@ -115,7 +137,89 @@ func (d *Data) write(ctx context.Context, fn func(execer) error) error {
 		tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	at := max(time.Now().UnixNano(), d.written.Load()+1)
+	if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES('written_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, at); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	d.written.Store(at)
+	return nil
+}
+
+// Snapshot 写出整个运行数据库（供备份使用）。
+func (d *Data) Snapshot(w io.Writer) error {
+	tmp := filepath.Join(filepath.Dir(d.path), fmt.Sprintf(".runtime-snapshot-%d.db", time.Now().UnixNano()))
+	defer os.Remove(tmp)
+	if err := d.BackupTo(tmp); err != nil {
+		return err
+	}
+	f, err := os.Open(tmp)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
+}
+
+// RestoreIfNewer 在快照比本机数据新时用它替换本机数据，返回是否替换了。
+func (d *Data) RestoreIfNewer(r io.Reader) (bool, error) {
+	f, err := os.CreateTemp(filepath.Dir(d.path), ".runtime-restore-*.db")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(f.Name())
+	if _, err := io.Copy(f, r); err != nil {
+		f.Close()
+		return false, err
+	}
+	if err := f.Close(); err != nil {
+		return false, err
+	}
+	snap, err := sql.Open("sqlite", "file:"+f.Name()+"?mode=ro")
+	if err != nil {
+		return false, err
+	}
+	at := readWrittenAt(snap)
+	snap.Close()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if at <= d.written.Load() {
+		return false, nil
+	}
+	conn, err := d.db.Conn(context.Background())
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	err = conn.Raw(func(dc any) error {
+		rc, ok := dc.(interface {
+			NewRestore(string) (*sqlite.Backup, error)
+		})
+		if !ok {
+			return fmt.Errorf("SQLite 驱动不支持在线恢复")
+		}
+		b, err := rc.NewRestore(f.Name())
+		if err != nil {
+			return err
+		}
+		if _, err := b.Step(-1); err != nil {
+			b.Finish()
+			return err
+		}
+		return b.Finish()
+	})
+	if err != nil {
+		return false, fmt.Errorf("恢复运行数据: %w", err)
+	}
+	if err := migrateDB(d.db, dataMigrations); err != nil {
+		return true, err
+	}
+	d.written.Store(readWrittenAt(d.db))
+	return true, nil
 }
 
 const recordCols = `artifact_id, conn, id, kind, key, data, by_id, by_name, created_at, updated_at`

@@ -37,7 +37,7 @@ docker compose logs artifact
 多机部署由 VPS 面板（vpnmgr）统一管理：在面板「机器」页勾选某台机器「运行 artifact」，该机器上的 agent 会写入 `.env` 并启动容器，自动加入 artifact 集群。机器数决定同步方式：1 台单机、2 台主备、3 台及以上 Raft。
 
 - 任意一台都能访问和发布；修改类请求自动转给写节点执行。
-- 配置了 R2（`ARTIFACT_S3_*`）时，artifact 文件在发布时直接写入 R2，所有机器共用；集群只复制数据库里的控制信息（用户、密钥、标题、版本记录、设置）。数据库快照在有写入后 1 分钟内备份到同一个 R2，按小时保留 48 份。
+- 配置了 R2（`ARTIFACT_S3_*`）时，artifact 文件在发布时直接写入 R2，所有机器共用；集群只复制数据库里的控制信息（用户、密钥、标题、版本记录、设置）。控制元数据库在有写入后 1 分钟内备份到同一个 R2，按小时保留 48 份。连接的记录和事件存在单独的 `runtime.db`，只在写节点本机，默认每 24 小时检查一次、有新写入才备份，保留 3 份；读写它们的请求都转给写节点。备份策略见 `.env.example` 的 `ARTIFACT_BACKUP_*`、`ARTIFACT_RUNTIME_BACKUP_*`。
 - 没有配置 R2 时文件存本机：发布时先推送给其他机器（Raft 下需多数收到）再提交元数据，缺失的文件自动从其他机器取回。
 - 集群模式下命令行的写操作（`user`、`key`、`prompt`、`gc`）会被拒绝，请在管理后台操作。
 - 没有域名时，agent 配置里写的是某一台机器的地址；那台机器整机宕机时，把技能配置里的服务地址改成另一台即可。
@@ -178,7 +178,7 @@ docker compose exec artifact artifactd check /data/some-dir      # 对目录运�
 
 ### 备份
 
-数据全部在 `./data` 目录（`artifact.db` 和 `blobs/`）。可以停机后整个复制，也可以在线备份：
+数据全部在 `./data` 目录（`artifact.db`、`runtime.db` 和 `blobs/`）。可以停机后整个复制，也可以在线备份：
 
 ```bash
 docker compose exec artifact artifactd backup /data/backup.db

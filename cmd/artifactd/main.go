@@ -253,8 +253,10 @@ func serve() error {
 	bkCtx, bkStop := context.WithCancel(context.Background())
 	defer bkStop()
 	go bk.Run(bkCtx)
+	rb := newRuntimeBackup(a, data, isWriter, rt.Hub.Changed)
+	rb.Start(bkCtx)
 
-	handler := srv.Handler()
+	handler := holdRuntimeData(srv.Handler(), rb.Ready)
 	if node != nil {
 		node.SetForwardHandler(handler)
 		handler = forwardWrites(node, handler, func(r *http.Request) string {
@@ -293,7 +295,9 @@ func serve() error {
 		slog.Info("正在停止服务…")
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		return hs.Shutdown(ctx)
+		err := hs.Shutdown(ctx)
+		rb.Final()
+		return err
 	}
 	return nil
 }

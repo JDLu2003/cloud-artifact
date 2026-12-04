@@ -64,9 +64,9 @@ function load(key, fallback) {
 }
 ```
 
-这类存储只适合“记住上次选的标签页”这种可有可无的偏好。需要多人共享或可靠保存的数据，这个服务目前不提供，直接告诉用户。
+这类存储只适合“记住上次选的标签页”这种可有可无的偏好。需要多人共享、可靠保存的数据，或要把事项交给 agent，用连接，见 `backends.md`。
 
-页面没有后端。表单可以收集输入并在页面内计算、展示，但处理 `submit` 时要 `event.preventDefault()`，不要把 `action` 指向任何地址。
+页面不能自己向服务器发请求，读写共享数据都经过 `/_lib/art.js`。表单不接连接时只在页面内计算、展示，处理 `submit` 时要 `event.preventDefault()`，不要把 `action` 指向任何地址。
 
 ## 4. 外部资源与内置库
 
@@ -81,6 +81,7 @@ function load(key, fallback) {
 | highlight.js 11.10.0 | `/_lib/highlight/highlight.min.js`，样式 `styles/github.min.css`、`styles/github-dark.min.css` | 代码高亮 |
 | Lucide 0.460.0 | `/_lib/lucide/lucide.min.js` | 图标：`<i data-lucide="file-text"></i>` 后调用 `lucide.createIcons()` |
 | Preact + htm | `/_lib/preact/htm-preact.module.js` | `import { html, render, useState } from '/_lib/preact/htm-preact.module.js'`，写交互组件不需要构建 |
+| cloud-artifact 运行库 | `/_lib/art.js` | 共享数据和交给 agent 的组件与接口，见 `backends.md` |
 
 `art libs` 可以随时列出完整清单。
 

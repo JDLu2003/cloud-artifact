@@ -40,6 +40,7 @@ description: 把网页、文档、报告、幻灯片、图表、可视化和小�
    | 中文内容 | `references/writing-zh.md`（中文内容必读） |
    | 任何文字（标题、正文、按钮） | `references/writing.md` |
    | 发布前自查 | `references/review.md` |
+   | 多人一起填写、实时同步，或把事项交给 agent | `references/backends.md` |
    | 不用脚本、直接调接口 | `references/api.md` |
 
 3. **规划版面**。列出这一页要承担的每项任务，逐项决定它的呈现方式，再决定各部分怎么放在一起（`design.md` 第 2 节）。除了以阅读为主的文章，不要把所有内容排成一条从上到下的长页。看板和数据页要回答读者的问题，不要做成按时间罗列记录的日志阅读器；一屏之内放下尽量多的有用信息，不要让读者滚很久才看到几样东西。
@@ -62,7 +63,7 @@ description: 把网页、文档、报告、幻灯片、图表、可视化和小�
 
 ## 硬规则（细节见 page-contract.md）
 
-- 页面运行在沙箱里，与服务器不同源：`localStorage` 可能不可用，读写要包在 `try/catch` 里；没有后端，表单只能在页面内处理。
+- 页面运行在沙箱里，与服务器不同源：`localStorage` 可能不可用，读写要包在 `try/catch` 里；页面不能自己请求服务器，共享数据经 `/_lib/art.js` 的连接读写（见 backends.md）。
 - 外部脚本只能来自本服务的 `/_lib/`（推荐，国内也能访问）或白名单 CDN。`art libs` 列出内置库。
 - 第一行写 `<title>`，用 2–12 个字给页面起一个具体的名字。
 - 颜色写成 CSS 变量，同时提供亮色和暗色两套。
@@ -95,6 +96,8 @@ art diff <ID> [--from N --to M]         对比
 art restore <ID> <版本>                 回滚（生成新版本）
 art pull <ID> <目录>                    取回源码
 art set <ID> --visibility private       改可见性：private 私有 / unlisted 持链接可看 / public 公开
+art describe <ID>                       页面的连接和你的权限；读写用 get / do / watch，见 backends.md
+art inbox [--wait 55]                   页面交付给你、等待处理的事项
 art libs                                内置前端库清单
 art self-update                         更新本技能
 ```

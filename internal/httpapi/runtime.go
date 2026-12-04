@@ -210,7 +210,7 @@ func (s *Server) rtEvents(w http.ResponseWriter, r *http.Request, q *rtReq) {
 	}
 	deadline := time.After(time.Duration(wait) * time.Second)
 	for {
-		evs, err := s.Store.EventsSince(q.art.ID, since, limit)
+		evs, err := s.RT.Data.EventsSince(q.art.ID, since, limit)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -286,10 +286,14 @@ func (s *Server) rtStream(w http.ResponseWriter, r *http.Request, q *rtReq) {
 		}
 		return rc.Flush() == nil
 	}
-	last := s.Store.LastSeq(q.art.ID)
+	last, err := s.RT.Data.LastSeq(q.art.ID)
+	if err != nil {
+		send("closed", map[string]string{"reason": "暂时读不到数据，请稍后刷新"})
+		return
+	}
 	if v := r.URL.Query().Get("since"); v != "" {
 		since, _ := strconv.ParseInt(v, 10, 64)
-		evs, _ := s.Store.EventsSince(q.art.ID, since, 1000)
+		evs, _ := s.RT.Data.EventsSince(q.art.ID, since, 1000)
 		if len(evs) == 1000 || (len(evs) > 0 && since > 0 && evs[0].Seq > since+1) {
 			send("resync", map[string]any{"seq": last})
 		} else {
@@ -314,7 +318,8 @@ func (s *Server) rtStream(w http.ResponseWriter, r *http.Request, q *rtReq) {
 			return
 		case e := <-sub.C:
 			if sub.Lagged() {
-				if !send("resync", map[string]any{"seq": s.Store.LastSeq(q.art.ID)}) {
+				seq, _ := s.RT.Data.LastSeq(q.art.ID)
+				if !send("resync", map[string]any{"seq": seq}) {
 					return
 				}
 				continue
@@ -506,7 +511,7 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request, a artifact.Act
 	}
 	deadline := time.After(time.Duration(wait) * time.Second)
 	for {
-		items, err := s.Store.OpenInbox(a.User.ID, 100)
+		items, err := s.RT.Inbox(a.User.ID, 100)
 		if err != nil {
 			writeErr(w, err)
 			return

@@ -215,7 +215,9 @@ make check       # gofmt + vet + test -race，以及 Worker 和页面运行库�
 
 ```
 cmd/artifactd/        主程序与命令行
-internal/store/       SQLite 数据访问与迁移
+internal/store/       存储接口与领域类型（业务代码只依赖这里）
+internal/store/sqlite/  接口的 SQLite 实现、迁移和多机复制
+internal/store/storetest/  接口的契约测试，换存储后端时用它验收
 internal/blob/        按 sha256 寻址的文件存储
 internal/auth/        密钥、密码、会话、签名链接、限流
 internal/artifact/    发布、版本、局部编辑、回滚、对比、HTML 包装、Markdown 渲染

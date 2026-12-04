@@ -1,5 +1,8 @@
-// Package store 封装 SQLite 数据访问。
-package store
+// Package sqlite 是 store 接口的 SQLite 实现。
+//
+// 控制元数据（Store）存在 artifact.db，写入经 replicate.go 的语句批次随集群复制；
+// 运行数据（Data）的实现在 data.go。
+package sqlite
 
 import (
 	"context"
@@ -10,22 +13,24 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"vps-artifact/internal/store"
 
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("not found")
-
+// Store 是 store.Store 的实现，同时实现 cluster.FSM（见 replicate.go）。
 type Store struct {
 	DB   *sql.DB
 	Path string
 
 	settingsMu    sync.RWMutex
-	settingsCache *Settings
+	settingsCache *store.Settings
 
 	rep    replication
 	cancel context.CancelFunc
 }
+
+var _ store.Store = (*Store)(nil)
 
 func now() int64 { return time.Now().Unix() }
 
@@ -202,6 +207,12 @@ CREATE TABLE rt_events(
   ts INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX rt_events_seq ON rt_events(artifact_id, seq);
+CREATE TABLE rt_counters(
+  artifact_id TEXT NOT NULL,
+  conn TEXT NOT NULL,
+  next INTEGER NOT NULL,
+  PRIMARY KEY(artifact_id, conn)
+);
 CREATE TABLE rt_participants(
   artifact_id TEXT NOT NULL,
   pid TEXT NOT NULL,
@@ -256,7 +267,7 @@ func (s *Store) GetKV(key string) (string, error) {
 	var v string
 	err := s.DB.QueryRow(`SELECT value FROM kv WHERE key=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", store.ErrNotFound
 	}
 	return v, err
 }
@@ -275,4 +286,10 @@ func (s *Store) DBSize() int64 {
 		}
 	}
 	return total
+}
+
+// BackupTo 把数据库在线导出到一个新文件。
+func (s *Store) BackupTo(path string) error {
+	_, err := s.DB.Exec(`VACUUM INTO ?`, path)
+	return err
 }

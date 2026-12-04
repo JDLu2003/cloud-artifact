@@ -1,9 +1,6 @@
 package store
 
-import (
-	"encoding/json"
-	"errors"
-)
+import "errors"
 
 // Settings 是可在管理后台修改的全局设置。
 type Settings struct {
@@ -44,45 +41,6 @@ func DefaultSettings() Settings {
 	}
 }
 
-func (s *Store) Settings() Settings {
-	s.settingsMu.RLock()
-	if s.settingsCache != nil {
-		v := *s.settingsCache
-		s.settingsMu.RUnlock()
-		return v
-	}
-	s.settingsMu.RUnlock()
-	st := DefaultSettings()
-	if raw, err := s.GetKV("settings"); err == nil {
-		_ = json.Unmarshal([]byte(raw), &st)
-	}
-	s.settingsMu.Lock()
-	s.settingsCache = &st
-	s.settingsMu.Unlock()
-	return st
-}
-
-// invalidateSettings 在状态机执行后清掉缓存（设置可能被其他机器修改）。
-func (s *Store) invalidateSettings() {
-	s.settingsMu.Lock()
-	s.settingsCache = nil
-	s.settingsMu.Unlock()
-}
-
-func (s *Store) SaveSettings(st Settings) error {
-	if err := st.Validate(); err != nil {
-		return err
-	}
-	b, _ := json.Marshal(st)
-	if err := s.SetKV("settings", string(b)); err != nil {
-		return err
-	}
-	s.settingsMu.Lock()
-	s.settingsCache = &st
-	s.settingsMu.Unlock()
-	return nil
-}
-
 func (st Settings) Validate() error {
 	switch st.DefaultVisibility {
 	case "private", "unlisted", "public":
@@ -96,4 +54,14 @@ func (st Settings) Validate() error {
 		return errors.New("版本保留数和回收站天数不能为负数")
 	}
 	return nil
+}
+
+// SettingStore 保存全局设置和服务自身的键值（如签名密钥）。
+type SettingStore interface {
+	Settings() Settings
+	// SaveSettings 先校验再保存。
+	SaveSettings(st Settings) error
+	// GetKV 不存在时返回 ErrNotFound。
+	GetKV(key string) (string, error)
+	SetKV(key, value string) error
 }

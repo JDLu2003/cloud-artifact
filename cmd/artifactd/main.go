@@ -45,6 +45,7 @@ import (
 	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
+	"vps-artifact/internal/store/sqlite"
 )
 
 var Version = "0.1.0"
@@ -116,7 +117,7 @@ func usage() {
 
 type app struct {
 	cfg    *config.Config
-	store  *store.Store
+	store  *sqlite.Store // 控制元数据的 SQLite 实现（main 是唯一接触具体实现的地方）
 	blobs  *blob.Store
 	signer *auth.Signer
 	svc    *artifact.Service
@@ -129,7 +130,7 @@ func open() (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.Open(cfg.DataDir)
+	st, err := sqlite.Open(cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +219,7 @@ func serve() error {
 	}
 	adminFS, _ := fs.Sub(assets.FS, "web/admin")
 	viewerFS, _ := fs.Sub(assets.FS, "web/viewer")
-	rt := runtime.New(a.store, a.blobs)
+	rt := runtime.New(a.store, sqlite.NewData(a.store), a.blobs)
 	a.store.OnApply(rt.Hub.Changed)
 	hubCtx, hubStop := context.WithCancel(context.Background())
 	defer hubStop()
@@ -238,7 +239,7 @@ func serve() error {
 			slog.Error("写入内容分发设置失败", "err", err)
 		}
 	}
-	go housekeeping(a, isWriter)
+	go housekeeping(a, rt, isWriter)
 	bk := newBackup(a, isWriter)
 	a.store.OnApply(bk.Changed)
 	bkCtx, bkStop := context.WithCancel(context.Background())
@@ -338,7 +339,7 @@ func bootstrap(a *app, srv *httpapi.Server) error {
 	return nil
 }
 
-func housekeeping(a *app, isWriter func() bool) {
+func housekeeping(a *app, rt *runtime.Runtime, isWriter func() bool) {
 	t := time.NewTicker(time.Hour)
 	runs := 0
 	run := func() {
@@ -346,6 +347,9 @@ func housekeeping(a *app, isWriter func() bool) {
 		if w {
 			a.store.PurgeExpiredSessions()
 			a.store.TrimAudit(50000)
+			if n, err := rt.Sweep(); n > 0 || err != nil {
+				slog.Info("清理已删除 artifact 的运行数据", "artifacts", n, "err", err)
+			}
 		}
 		// 文件在 R2 上时，每小时重写一遍访问控制信息，兜底修复漏写的变更
 		if w && a.svc.EdgeEnabled() {
@@ -671,7 +675,7 @@ func cmdBackup(args []string) error {
 	if _, err := os.Stat(args[0]); err == nil {
 		return fmt.Errorf("目标文件 %s 已存在", args[0])
 	}
-	if _, err := a.store.DB.Exec(`VACUUM INTO ?`, args[0]); err != nil {
+	if err := a.store.BackupTo(args[0]); err != nil {
 		return err
 	}
 	fmt.Printf("数据库已备份到 %s。文件内容在 %s（或对象存储），请一并备份。\n", args[0], filepath.Join(a.cfg.DataDir, "blobs"))
@@ -689,47 +693,33 @@ func cmdMigrateBlobs(args []string) error {
 	}
 	defer a.store.Close()
 	legacy := filepath.Join(a.cfg.DataDir, "blobs")
-	rows, err := a.store.DB.Query(`SELECT artifact_id,version,path,sha256 FROM version_files ORDER BY artifact_id,version,path`)
+	items, err := a.store.FileRefs()
 	if err != nil {
 		return err
 	}
-	type item struct {
-		loc blob.Loc
-		sha string
-	}
-	var items []item
-	for rows.Next() {
-		var it item
-		if err := rows.Scan(&it.loc.ArtifactID, &it.loc.Version, &it.loc.Path, &it.sha); err != nil {
-			rows.Close()
-			return err
-		}
-		items = append(items, it)
-	}
-	rows.Close()
 	var uploaded, skipped, missing int
 	for _, it := range items {
-		if a.blobs.HasKey(it.loc.Key()) {
+		if a.blobs.HasKey(it.Loc.Key()) {
 			skipped++
 			continue
 		}
-		if len(it.sha) != 64 {
+		if len(it.SHA256) != 64 {
 			missing++
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(legacy, it.sha[:2], it.sha[2:]))
+		data, err := os.ReadFile(filepath.Join(legacy, it.SHA256[:2], it.SHA256[2:]))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "缺失：%s（%s）\n", it.loc.Key(), err)
+			fmt.Fprintf(os.Stderr, "缺失：%s（%s）\n", it.Loc.Key(), err)
 			missing++
 			continue
 		}
-		if blob.Sum(data) != it.sha {
-			fmt.Fprintf(os.Stderr, "校验失败：%s\n", it.loc.Key())
+		if blob.Sum(data) != it.SHA256 {
+			fmt.Fprintf(os.Stderr, "校验失败：%s\n", it.Loc.Key())
 			missing++
 			continue
 		}
-		if err := a.blobs.PutAt(it.loc, data); err != nil {
-			return fmt.Errorf("上传 %s：%w", it.loc.Key(), err)
+		if err := a.blobs.PutAt(it.Loc, data); err != nil {
+			return fmt.Errorf("上传 %s：%w", it.Loc.Key(), err)
 		}
 		uploaded++
 	}

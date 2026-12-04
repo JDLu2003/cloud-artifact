@@ -12,10 +12,9 @@ import (
 
 // Hub 把新事件推送给本机的订阅者。
 //
-// 每台机器执行完一个复制批次后调用 Changed，Hub 按全局编号读出新事件分发出去，
-// 所以订阅者连在哪台机器上都能收到写节点上发生的变化。
+// 有新事件写入后调用 Changed，Hub 按事件位置读出新事件分发出去；另外每 5 秒检查一次兜底。
 type Hub struct {
-	st   *store.Store
+	data store.Data
 	kick chan struct{}
 
 	mu   sync.Mutex
@@ -33,11 +32,11 @@ type Sub struct {
 // Lagged 报告订阅是否因为来不及接收而丢过事件（读取后清除）。丢过时客户端应重新读取状态。
 func (s *Sub) Lagged() bool { return s.lagged.Swap(false) }
 
-func NewHub(st *store.Store) *Hub {
-	return &Hub{st: st, kick: make(chan struct{}, 1), subs: map[*Sub]struct{}{}}
+func NewHub(data store.Data) *Hub {
+	return &Hub{data: data, kick: make(chan struct{}, 1), subs: map[*Sub]struct{}{}}
 }
 
-// Changed 在批次执行后调用（可并发、不阻塞）。
+// Changed 通知有新事件（可并发、不阻塞）。
 func (h *Hub) Changed() {
 	select {
 	case h.kick <- struct{}{}:
@@ -48,7 +47,7 @@ func (h *Hub) Changed() {
 // Start 运行分发循环，直到 ctx 结束。
 func (h *Hub) Start(ctx context.Context) {
 	h.mu.Lock()
-	h.last = h.st.MaxEventGID()
+	h.last, _ = h.data.LastPos()
 	h.mu.Unlock()
 	go func() {
 		t := time.NewTicker(5 * time.Second)
@@ -70,14 +69,14 @@ func (h *Hub) pump() {
 		h.mu.Lock()
 		last := h.last
 		h.mu.Unlock()
-		if max := h.st.MaxEventGID(); max < last {
-			// 换成了快照里的数据库：从新的位置继续
+		if max, err := h.data.LastPos(); err == nil && max < last {
+			// 换成了另一份数据（恢复了备份）：从新的位置继续
 			h.mu.Lock()
 			h.last = max
 			h.mu.Unlock()
 			return
 		}
-		evs, err := h.st.EventsAfterGID(last, 500)
+		evs, err := h.data.EventsAfter(last, 500)
 		if err != nil {
 			slog.Warn("读取事件失败", "err", err)
 			return
@@ -98,7 +97,7 @@ func (h *Hub) pump() {
 				}
 			}
 		}
-		h.last = evs[len(evs)-1].GID
+		h.last = evs[len(evs)-1].Pos
 		h.mu.Unlock()
 		if len(evs) < 500 {
 			return

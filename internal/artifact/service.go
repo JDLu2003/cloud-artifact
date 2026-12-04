@@ -36,7 +36,7 @@ func errf(status int, code, format string, a ...any) *Error {
 }
 
 type Service struct {
-	Store     *store.Store
+	Store     store.Store
 	Blobs     *blob.Store
 	Cfg       *config.Config
 	Signer    *auth.Signer
@@ -432,42 +432,29 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (*PublishResult,
 		}
 	}
 	body := searchText(kind, texts[entry])
-	err = s.Store.Tx(ctx, func(tx *store.Tx) error {
+	head := store.Artifact{ID: artID, OwnerID: owner.ID, CreatedAt: nowTS, Title: title, Description: desc, Kind: kind,
+		Entry: entry, Visibility: vis, SizeBytes: total, UpdatedAt: nowTS}
+	if art != nil {
+		head.OwnerID, head.CreatedAt = art.OwnerID, art.CreatedAt
+	}
+	v := store.Version{ArtifactID: artID, Number: prev + 1, Message: truncate(in.Message, 500), Source: in.Source,
+		Entry: entry, AuthorUserID: in.Actor.uid(), AuthorKeyID: in.Actor.KeyID, TotalSize: total,
+		FileCount: len(files), Warnings: errs, CreatedAt: nowTS}
+	if v.Source == "" {
+		v.Source = "publish"
+	}
+	err = s.Store.CommitVersion(ctx, store.NewVersion{Artifact: head, Create: art == nil, Prev: prev, Version: v,
+		Files: files, SearchText: body, KeepVersions: st.MaxVersions})
+	if errors.Is(err, store.ErrConflict) {
+		err = errf(409, "conflict", "版本冲突：有另一个发布同时写入了这个 artifact，请重试。")
+	}
+	if err == nil {
+		res.Created = art == nil
 		if art == nil {
-			art = &store.Artifact{ID: artID, OwnerID: owner.ID, CreatedAt: nowTS}
-			res.Created = true
-			art.Title, art.Description, art.Kind, art.Entry, art.Visibility = title, desc, kind, entry, vis
-			art.UpdatedAt = nowTS
-			if err := store.InsertArtifact(tx, art); err != nil {
-				return err
-			}
-		}
-		v := &store.Version{ArtifactID: art.ID, Number: prev + 1, Message: truncate(in.Message, 500), Source: in.Source,
-			Entry: entry, AuthorUserID: in.Actor.uid(), AuthorKeyID: in.Actor.KeyID, TotalSize: total,
-			FileCount: len(files), Warnings: errs, CreatedAt: nowTS}
-		if v.Source == "" {
-			v.Source = "publish"
-		}
-		if err := store.InsertVersion(tx, v, files); err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "PRIMARY") {
-				return errf(409, "conflict", "版本冲突：有另一个发布同时写入了这个 artifact，请重试。")
-			}
-			return err
-		}
-		r, err := tx.Exec(`UPDATE artifacts SET title=?,description=?,kind=?,entry=?,visibility=?,current_version=?,size_bytes=?,updated_at=? WHERE id=? AND current_version=?`,
-			title, desc, kind, entry, vis, v.Number, total, nowTS, art.ID, prev)
-		if err != nil {
-			return err
-		}
-		if n, _ := r.RowsAffected(); n != 1 {
-			return errf(409, "conflict", "版本冲突：有另一个发布同时写入了这个 artifact，请重试。")
+			art = &head
 		}
 		art.CurrentVersion = v.Number
-		if err := store.UpsertFTS(tx, art.ID, title, desc, body); err != nil {
-			return err
-		}
-		return store.PruneVersions(tx, art.ID, st.MaxVersions)
-	})
+	}
 	if err != nil {
 		cleanup()
 		return nil, err

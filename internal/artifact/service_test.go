@@ -11,12 +11,13 @@ import (
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
 	"vps-artifact/internal/store"
+	"vps-artifact/internal/store/sqlite"
 )
 
 func newTestService(t *testing.T) (*Service, Actor) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := sqlite.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

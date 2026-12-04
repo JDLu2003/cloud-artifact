@@ -3,11 +3,13 @@
 ## 目录
 
 - `cmd/artifactd`：入口与命令行；`cluster.go` 是多机接入（集群节点、文件推送/拉取、写请求转发、R2 备份）。
-- `internal/store`：SQLite 访问。**所有写入必须经过 `s.Exec` 或 `s.Tx`**（`replicate.go`），不要直接 `s.DB.Exec`，否则多机时不会同步。SQL 里不要用 `datetime('now')`、`random()` 等非确定性函数，时间和 ID 在 Go 里生成后作为参数传入。
+- `internal/store`：存储接口和领域类型，不含 SQL。`Store` 是控制元数据（账号、Key、会话、artifact 与版本、参与者与邀请、设置、审计），`Data` 是运行数据（连接的记录和事件）。业务代码（`artifact`、`runtime`、`httpapi`）只依赖这两个接口；需要原子完成的多步写入做成接口上的一个方法（如 `CommitVersion`、`JoinByInvite`），不把事务交给业务层。
+- `internal/store/sqlite`：接口的 SQLite 实现，项目里唯一写 SQL 的地方，只有 `cmd/artifactd` 引用它。控制元数据的**所有写入必须经过 `s.Exec` 或 `s.Tx`**（`replicate.go`），不要直接 `s.DB.Exec`，否则多机时不会同步；SQL 里不要用 `datetime('now')`、`random()` 等非确定性函数，时间和 ID 在 Go 里生成后作为参数传入。
+- `internal/store/storetest`：接口的契约测试。改接口或其注释承诺的行为时同步改这里；新的实现跑通 `storetest.Control` 和 `storetest.Data` 才能替换。
 - `internal/blob`：文件按 `<artifact_id>/v<版本>/<路径>` 存放。配置了 R2 时直接存 R2（所有机器共用，集群只复制数据库）；否则存本机，经 `Replicate` 推送给其他机器、缺失时经 fetcher 取回。
 - `internal/artifact`：发布、版本、GC。R2 模式下只有写节点清理文件。`edgecontent.go` 在 R2 上维护 Worker 需要的访问控制信息、文件清单和预渲染页面（`_m/`、`_r/` 前缀）。
 - `worker/`：Cloudflare Worker，浏览器直接从 R2 读取 artifact 内容。访问规则与安全头必须和 `internal/httpapi/pages.go` 的 `serveContent`、`contentHeaders`、`contentCSP` 保持一致；改其中一边时同步另一边。令牌算法由 `internal/auth/vector_test.go` 与 `worker/test` 共用的测试向量保证一致。
-- `internal/decl` 与 `internal/runtime`：连接（页面的共享数据、参与者、交付给 agent 的收件箱）。`decl` 解析版本里的 `artifact.json` 并定义各后端的动作和默认角色；`runtime` 执行动作（只在写节点，经 `s.Tx` 写记录并追加带序号的事件），`Hub` 在每台机器上由 `OnApply` 触发、按事件 ID 读取新事件并推送给本机的订阅者。
+- `internal/decl` 与 `internal/runtime`：连接（页面的共享数据、参与者、交付给 agent 的收件箱）。`decl` 解析版本里的 `artifact.json` 并定义各后端的动作和默认角色；`runtime` 执行动作（在 `Data.Update` 里写记录并追加带序号的事件），`Hub` 按事件位置读取新事件并推送给订阅者。
 - 页面运行库 `web/lib/art.js` 与查看页 `web/viewer/viewer.js` 之间经 MessagePort 通信（请求 `op`、推送 `push`），改协议时两边同步改；`test/art.test.mjs` 覆盖运行库的状态合并。
 - 集群复制逻辑在公开库 `github.com/JDLu2003/vps-cluster`。
 

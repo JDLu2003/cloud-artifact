@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // 参与者：成员（所有者邀请的账号）和访客（凭邀请链接加入，没有账号）。
-// 每次变化都生成连接名为 "_" 的事件，打开着的页面据此刷新身份。
+// 参与者和邀请存在控制元数据里；每次变化再往运行数据追加一个连接名为 "_" 的事件，打开着的页面据此刷新身份。
 
 func (r *Runtime) requireOwner(art *store.Artifact, by Who) error {
 	if by.Role != decl.Owner {
@@ -41,18 +42,10 @@ func (r *Runtime) AddUser(ctx context.Context, art *store.Artifact, by Who, u *s
 		name = u.Name
 	}
 	p := &store.Participant{ArtifactID: art.ID, PID: store.UserPID(u.ID), Role: role, Name: name, CreatedAt: r.Now().Unix()}
-	err := r.Store.Tx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO rt_participants(artifact_id,pid,role,name,created_at) VALUES(?,?,?,?,?)
-			ON CONFLICT(artifact_id,pid) DO UPDATE SET role=excluded.role`, p.ArtifactID, p.PID, p.Role, p.Name, p.CreatedAt); err != nil {
-			return err
-		}
-		_, err := r.event(tx, art.ID, "_", "_", "join", map[string]any{"id": p.PID, "name": p.Name, "role": role}, map[string]any{}, by, "")
-		return err
-	})
-	if err != nil {
+	if err := r.Store.PutParticipant(*p); err != nil {
 		return nil, err
 	}
-	return p, nil
+	return p, r.changed(ctx, art.ID, "join", p.PID, p.Name, role, by)
 }
 
 // CreateInvite 生成访客邀请链接。name 非空时链接只能用一次，加入者就叫这个名字；
@@ -66,13 +59,7 @@ func (r *Runtime) CreateInvite(ctx context.Context, art *store.Artifact, by Who,
 		return nil, err
 	}
 	inv := &store.Invite{ArtifactID: art.ID, ID: auth.RandomString(8), Role: decl.Guest, Name: name, CreatedAt: r.Now().Unix()}
-	var uid any
-	if by.UserID != 0 {
-		uid = by.UserID
-	}
-	_, err := r.Store.Exec(`INSERT INTO rt_invites(artifact_id,id,role,name,uses,created_by,created_at) VALUES(?,?,?,?,0,?,?)`,
-		inv.ArtifactID, inv.ID, inv.Role, inv.Name, uid, inv.CreatedAt)
-	if err != nil {
+	if err := r.Store.CreateInvite(*inv, by.UserID); err != nil {
 		return nil, err
 	}
 	return inv, nil
@@ -83,14 +70,11 @@ func (r *Runtime) RevokeInvite(ctx context.Context, art *store.Artifact, by Who,
 	if err := r.requireOwner(art, by); err != nil {
 		return err
 	}
-	res, err := r.Store.Exec(`DELETE FROM rt_invites WHERE artifact_id=? AND id=?`, art.ID, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	err := r.Store.RevokeInvite(art.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
 		return errf(404, "no_invite", "没有邀请 %s", id)
 	}
-	return nil
+	return err
 }
 
 // Remove 移除参与者。访客的令牌随之失效。
@@ -102,13 +86,14 @@ func (r *Runtime) Remove(ctx context.Context, art *store.Artifact, by Who, pid s
 	if err != nil {
 		return errf(404, "no_participant", "没有参与者 %s", pid)
 	}
-	return r.Store.Tx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM rt_participants WHERE artifact_id=? AND pid=?`, art.ID, pid); err != nil {
-			return err
-		}
-		_, err := r.event(tx, art.ID, "_", "_", "remove", map[string]any{"id": pid, "name": p.Name, "role": p.Role}, map[string]any{}, by, "")
+	err = r.Store.RemoveParticipant(art.ID, pid)
+	if errors.Is(err, store.ErrNotFound) {
+		return errf(404, "no_participant", "没有参与者 %s", pid)
+	}
+	if err != nil {
 		return err
-	})
+	}
+	return r.changed(ctx, art.ID, "remove", pid, p.Name, p.Role, by)
 }
 
 // Join 用邀请加入。u 非空时以账号加入；否则创建访客，返回访客令牌（写进 cookie）。
@@ -147,25 +132,27 @@ func (r *Runtime) Join(ctx context.Context, art *store.Artifact, inv *store.Invi
 }
 
 func (r *Runtime) join(ctx context.Context, art *store.Artifact, inv *store.Invite, w Who, tokenHash string) error {
-	return r.Store.Tx(ctx, func(tx *store.Tx) error {
-		var th any
-		if tokenHash != "" {
-			th = tokenHash
-		}
-		if _, err := tx.Exec(`INSERT INTO rt_participants(artifact_id,pid,role,name,token_hash,invite,created_at) VALUES(?,?,?,?,?,?,?)
-			ON CONFLICT(artifact_id,pid) DO NOTHING`, art.ID, w.PID, w.Role, w.Name, th, inv.ID, r.Now().Unix()); err != nil {
-			return err
-		}
-		res, err := tx.Exec(`UPDATE rt_invites SET uses=uses+1 WHERE artifact_id=? AND id=? AND (name='' OR uses=0)`, art.ID, inv.ID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return errf(410, "invite_used", "这个邀请链接已经失效，请所有者重新发一个")
-		}
-		_, err = r.event(tx, art.ID, "_", "_", "join", map[string]any{"id": w.PID, "name": w.Name, "role": w.Role}, map[string]any{}, w, "")
+	p := store.Participant{ArtifactID: art.ID, PID: w.PID, Role: w.Role, Name: w.Name, Invite: inv.ID, CreatedAt: r.Now().Unix()}
+	err := r.Store.JoinByInvite(p, tokenHash)
+	if errors.Is(err, store.ErrInviteUsed) {
+		return errf(410, "invite_used", "这个邀请链接已经失效，请所有者重新发一个")
+	}
+	if err != nil {
+		return err
+	}
+	return r.changed(ctx, art.ID, "join", w.PID, w.Name, w.Role, w)
+}
+
+// changed 记录参与者的变化并通知订阅者。
+func (r *Runtime) changed(ctx context.Context, artifactID, action, pid, name, role string, by Who) error {
+	err := r.Data.Update(ctx, artifactID, func(tx store.DataTx) error {
+		_, err := r.event(tx, "_", "_", action, map[string]any{"id": pid, "name": name, "role": role}, map[string]any{}, by, "")
 		return err
 	})
+	if err == nil {
+		r.Hub.Changed()
+	}
+	return err
 }
 
 func checkName(name string, allowEmpty bool) error {

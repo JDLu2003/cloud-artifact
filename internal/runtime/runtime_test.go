@@ -10,6 +10,7 @@ import (
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/decl"
 	"vps-artifact/internal/store"
+	"vps-artifact/internal/store/sqlite"
 )
 
 type fixture struct {
@@ -23,7 +24,7 @@ type fixture struct {
 func newFixture(t *testing.T, declaration string) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := sqlite.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,20 +38,14 @@ func newFixture(t *testing.T, declaration string) *fixture {
 	if err := bl.PutAt(blob.Loc{ArtifactID: "A1", Version: 1, Path: decl.File}, []byte(declaration)); err != nil {
 		t.Fatal(err)
 	}
-	err = st.Tx(context.Background(), func(tx *store.Tx) error {
-		if err := store.InsertArtifact(tx, art); err != nil {
-			return err
-		}
-		return store.InsertVersion(tx, &store.Version{ArtifactID: "A1", Number: 1, Entry: "index.html", CreatedAt: 1},
-			[]store.VersionFile{{Path: decl.File, SHA256: sha, Size: int64(len(declaration)), Mime: "application/json"}})
-	})
+	err = st.CommitVersion(context.Background(), store.NewVersion{Artifact: *art, Create: true,
+		Version: store.Version{ArtifactID: "A1", Number: 1, Entry: "index.html", CreatedAt: 1},
+		Files:   []store.VersionFile{{Path: decl.File, SHA256: sha, Size: int64(len(declaration)), Mime: "application/json"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Exec(`UPDATE artifacts SET current_version=1 WHERE id='A1'`)
 	art, _ = st.ArtifactByID("A1")
-	r := New(st, bl)
-	st.OnApply(r.Hub.Changed)
+	r := New(st, sqlite.NewData(st), bl)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	r.Hub.Start(ctx)
@@ -139,7 +134,7 @@ func TestStoreActionsAndRoles(t *testing.T) {
 	}
 
 	// 事件按序号续读
-	evs, _ := f.rt.Store.EventsSince(f.art.ID, 0, 100)
+	evs, _ := f.rt.Data.EventsSince(f.art.ID, 0, 100)
 	if len(evs) < 6 || evs[0].Seq != 1 || evs[len(evs)-1].Seq != int64(len(evs)) {
 		t.Fatalf("events %d", len(evs))
 	}
@@ -187,7 +182,7 @@ func TestInboxAndHub(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no event pushed")
 	}
-	items, err := f.rt.Store.OpenInbox(f.owner.ID, 10)
+	items, err := f.rt.Inbox(f.owner.ID, 10)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("open inbox %v %v", items, err)
 	}
@@ -195,7 +190,7 @@ func TestInboxAndHub(t *testing.T) {
 	if _, err := f.do(t, agent, "inbox", "done", map[string]any{"id": float64(1), "reply": "已改"}); err != nil {
 		t.Fatal(err)
 	}
-	if items, _ := f.rt.Store.OpenInbox(f.owner.ID, 10); len(items) != 0 {
+	if items, _ := f.rt.Inbox(f.owner.ID, 10); len(items) != 0 {
 		t.Fatal("item should be done")
 	}
 	// 读者读不到收件箱
@@ -206,7 +201,8 @@ func TestInboxAndHub(t *testing.T) {
 
 func TestPrivateArtifact(t *testing.T) {
 	f := newFixture(t, `{"connections":{"tasks":"store"}}`)
-	f.rt.Store.Exec(`UPDATE artifacts SET visibility='private' WHERE id='A1'`)
+	priv := "private"
+	f.rt.Store.UpdateMeta("A1", nil, nil, &priv, nil)
 	f.art, _ = f.rt.Store.ArtifactByID("A1")
 	if CanView(AnonWho(f.art, "page")) || CanView(f.rt.UserWho(f.art, f.alice, "page")) {
 		t.Fatal("private artifact visible to outsiders")

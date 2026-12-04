@@ -25,6 +25,7 @@ import (
 	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
 	"vps-artifact/internal/store"
+	"vps-artifact/internal/store/sqlite"
 )
 
 type env struct {
@@ -37,7 +38,7 @@ type env struct {
 func setup(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := sqlite.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +56,7 @@ func setup(t *testing.T) *env {
 	cfg := &config.Config{DataDir: dir, MaxBodyMB: 16, AdminUser: "admin"}
 	signer := auth.NewSigner("test-secret")
 	svc := &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, Signer: signer, LibExists: LibExists(libFS)}
-	rt := runtime.New(st, bl)
-	st.OnApply(rt.Hub.Changed)
+	rt := runtime.New(st, sqlite.NewData(st), bl)
 	hubCtx, hubStop := context.WithCancel(context.Background())
 	t.Cleanup(hubStop)
 	rt.Hub.Start(hubCtx)

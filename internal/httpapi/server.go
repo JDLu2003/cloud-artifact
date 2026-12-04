@@ -26,7 +26,7 @@ import (
 
 type Server struct {
 	Cfg     *config.Config
-	Store   *store.Store
+	Store   store.Store
 	Svc     *artifact.Service
 	Signer  *auth.Signer
 	Limiter *auth.Limiter

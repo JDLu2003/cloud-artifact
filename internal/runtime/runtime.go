@@ -1,7 +1,8 @@
 // Package runtime 实现 artifact 的运行数据：按声明文件建立连接，检查权限，执行动作并生成事件。
 //
-// 页面（经查看页）、agent（经 API Key）都通过这里使用连接。动作在写节点的一个事务里
-// 同时写入记录和事件；事件随复制批次到达每台机器后，由 Hub 推送给本机的订阅者。
+// 页面（经查看页）、agent（经 API Key）都通过这里使用连接。参与者和邀请属于控制元数据（store.Store），
+// 记录和事件属于运行数据（store.Data）；动作在 Data 的一个事务里同时写入记录和事件，写入后由 Hub 推送给订阅者。
+// 这里只依赖存储接口，不含任何具体数据库的代码。
 package runtime
 
 import (
@@ -41,7 +42,8 @@ type Who struct {
 
 // Runtime 是运行数据的入口。
 type Runtime struct {
-	Store *store.Store
+	Store store.Store // 控制元数据：artifact、账号、参与者和邀请
+	Data  store.Data  // 运行数据：记录和事件
 	Blobs *blob.Store
 	Hub   *Hub
 	Now   func() time.Time
@@ -50,8 +52,8 @@ type Runtime struct {
 	decls map[string]*decl.Decl // 按声明文件的 sha256 缓存
 }
 
-func New(st *store.Store, bl *blob.Store) *Runtime {
-	return &Runtime{Store: st, Blobs: bl, Hub: NewHub(st), Now: time.Now, decls: map[string]*decl.Decl{}}
+func New(st store.Store, data store.Data, bl *blob.Store) *Runtime {
+	return &Runtime{Store: st, Data: data, Blobs: bl, Hub: NewHub(data), Now: time.Now, decls: map[string]*decl.Decl{}}
 }
 
 func errf(status int, code, format string, a ...any) *artifact.Error {
@@ -212,8 +214,11 @@ func (r *Runtime) State(art *store.Artifact, w Who, name string) (map[string]any
 	if !canRead(c, w) {
 		return nil, errf(403, "forbidden", "连接 %s 需要%s才能读取，你是%s", name, decl.RoleZh(c.Read), roleZh(w))
 	}
-	seq := r.Store.LastSeq(art.ID) // 先取序号再取记录：之后的事件按编号重放，结果一致
-	recs, err := r.Store.Records(art.ID, name)
+	seq, err := r.Data.LastSeq(art.ID) // 先取序号再取记录：之后的事件按编号重放，结果一致
+	if err != nil {
+		return nil, err
+	}
+	recs, err := r.Data.Records(art.ID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -263,6 +268,10 @@ func (r *Runtime) Describe(art *store.Artifact, w Who) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	last, err := r.Data.LastSeq(art.ID)
+	if err != nil {
+		return nil, err
+	}
 	conns := []map[string]any{}
 	for _, n := range d.Names() {
 		c := d.Conn(n)
@@ -284,7 +293,7 @@ func (r *Runtime) Describe(art *store.Artifact, w Who) (map[string]any, error) {
 		"artifact":    map[string]any{"id": art.ID, "title": art.Title, "version": art.CurrentVersion},
 		"me":          r.Me(art, w),
 		"connections": conns,
-		"last_seq":    r.Store.LastSeq(art.ID),
+		"last_seq":    last,
 		"declared":    d != nil,
 	}, nil
 }
@@ -339,51 +348,44 @@ func (r *Runtime) Do(ctx context.Context, art *store.Artifact, w Who, name, acti
 		return nil, errf(400, "note_too_long", "说明最长 %d 个字", maxNote)
 	}
 	var out *Result
-	for attempt := 0; ; attempt++ {
+	err = r.Data.Update(ctx, art.ID, func(tx store.DataTx) error {
 		out = nil
-		err = r.Store.Tx(ctx, func(tx *store.Tx) error {
-			res, err := r.exec(tx, art, c, w, action, args)
-			if err != nil {
-				return err
-			}
-			seq, err := r.event(tx, art.ID, name, c.Use, action, args, res, w, note)
-			if err != nil {
-				return err
-			}
-			out = &Result{Seq: seq, Result: res}
-			return nil
-		})
-		if errors.Is(err, store.ErrConflict) && attempt < 3 {
-			continue
+		res, err := r.exec(tx, art, c, w, action, args)
+		if err != nil {
+			return err
 		}
-		break
-	}
+		seq, err := r.event(tx, name, c.Use, action, args, res, w, note)
+		if err != nil {
+			return err
+		}
+		out = &Result{Seq: seq, Result: res}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	r.Hub.Changed()
 	return out, nil
 }
 
-func (r *Runtime) event(tx *store.Tx, aid, conn, kind, action string, args, res map[string]any, w Who, note string) (int64, error) {
-	var seq int64
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0)+1 FROM rt_events WHERE artifact_id=?`, aid).Scan(&seq); err != nil {
-		return 0, err
-	}
+// event 追加一个事件，每 200 个清理一次，只保留最近 keepEvents 个。
+func (r *Runtime) event(tx store.DataTx, conn, kind, action string, args, res map[string]any, w Who, note string) (int64, error) {
 	a, _ := json.Marshal(args)
 	b, _ := json.Marshal(res)
-	if _, err := tx.Exec(`INSERT INTO rt_events(artifact_id,seq,conn,kind,action,args,result,by_id,by_name,via,note,ts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		aid, seq, conn, kind, action, string(a), string(b), w.PID, w.Name, w.Via, note, r.Now().Unix()); err != nil {
+	e := &store.Event{Conn: conn, Kind: kind, Action: action, Args: a, Result: b,
+		ByID: w.PID, ByName: w.Name, Via: w.Via, Note: note, TS: r.Now().Unix()}
+	if err := tx.Append(e); err != nil {
 		return 0, err
 	}
-	if seq%200 == 0 && seq > keepEvents {
-		if _, err := tx.Exec(`DELETE FROM rt_events WHERE artifact_id=? AND seq<=?`, aid, seq-keepEvents); err != nil {
+	if e.Seq%200 == 0 && e.Seq > keepEvents {
+		if err := tx.TrimEvents(e.Seq - keepEvents); err != nil {
 			return 0, err
 		}
 	}
-	return seq, nil
+	return e.Seq, nil
 }
 
-func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, action string, args map[string]any) (map[string]any, error) {
+func (r *Runtime) exec(tx store.DataTx, art *store.Artifact, c *decl.Conn, w Who, action string, args map[string]any) (map[string]any, error) {
 	need := c.Do[action]
 	switch c.Use + "." + action {
 	case "store.add":
@@ -391,13 +393,13 @@ func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, a
 		if err != nil {
 			return nil, err
 		}
-		rec, err := r.insert(tx, art.ID, c, w, nil, data)
+		rec, err := r.insert(tx, c, w, nil, data)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"item": Item(rec)}, nil
 	case "store.update":
-		rec, err := r.target(tx, art.ID, c, args, need, w, "修改")
+		rec, err := r.target(tx, c, args, need, w, "修改")
 		if err != nil {
 			return nil, err
 		}
@@ -433,9 +435,9 @@ func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, a
 		if err != nil {
 			return nil, err
 		}
-		rec, err := store.ScanRecord(tx.QueryRow(`SELECT `+store.RecordCols+` FROM rt_records WHERE artifact_id=? AND conn=? AND key=?`, art.ID, c.Name, key))
+		rec, err := tx.GetByKey(c.Name, key)
 		if errors.Is(err, store.ErrNotFound) {
-			rec, err := r.insert(tx, art.ID, c, w, &key, data)
+			rec, err := r.insert(tx, c, w, &key, data)
 			if err != nil {
 				return nil, err
 			}
@@ -449,20 +451,19 @@ func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, a
 		}
 		return r.save(tx, rec, data)
 	case "store.remove", "inbox.remove":
-		rec, err := r.target(tx, art.ID, c, args, need, w, "删除")
+		rec, err := r.target(tx, c, args, need, w, "删除")
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`DELETE FROM rt_records WHERE artifact_id=? AND conn=? AND id=?`, art.ID, c.Name, rec.ID); err != nil {
+		if err := tx.Delete(c.Name, rec.ID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"id": rec.ID, "removed": true}, nil
 	case "store.clear":
-		res, err := tx.Exec(`DELETE FROM rt_records WHERE artifact_id=? AND conn=?`, art.ID, c.Name)
+		n, err := tx.Clear(c.Name)
 		if err != nil {
 			return nil, err
 		}
-		n, _ := res.RowsAffected()
 		return map[string]any{"cleared": n}, nil
 	case "inbox.deliver":
 		text, ok := args["text"].(string)
@@ -479,13 +480,13 @@ func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, a
 		if rl, ok := refs.([]any); !ok || len(rl) > 100 {
 			return nil, errf(400, "bad_refs", "refs 必须是数组，最多 100 项，例如 [{\"connection\":\"notes\",\"id\":3}]")
 		}
-		rec, err := r.insert(tx, art.ID, c, w, nil, map[string]any{"text": text, "refs": refs, "status": "open", "reply": ""})
+		rec, err := r.insert(tx, c, w, nil, map[string]any{"text": text, "refs": refs, "status": "open", "reply": ""})
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"item": Item(rec)}, nil
 	case "inbox.done":
-		rec, err := r.target(tx, art.ID, c, args, need, w, "处理")
+		rec, err := r.target(tx, c, args, need, w, "处理")
 		if err != nil {
 			return nil, err
 		}
@@ -502,12 +503,12 @@ func (r *Runtime) exec(tx *store.Tx, art *store.Artifact, c *decl.Conn, w Who, a
 }
 
 // target 取出 args.id 指向的记录，并检查 author 规则。
-func (r *Runtime) target(tx *store.Tx, aid string, c *decl.Conn, args map[string]any, need string, w Who, verb string) (*store.Record, error) {
+func (r *Runtime) target(tx store.DataTx, c *decl.Conn, args map[string]any, need string, w Who, verb string) (*store.Record, error) {
 	id, err := intArg(args, "id")
 	if err != nil {
 		return nil, err
 	}
-	rec, err := store.ScanRecord(tx.QueryRow(`SELECT `+store.RecordCols+` FROM rt_records WHERE artifact_id=? AND conn=? AND id=?`, aid, c.Name, id))
+	rec, err := tx.Get(c.Name, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, errf(404, "no_record", "%s 里没有编号 %d 的记录", c.Name, id)
 	}
@@ -524,7 +525,7 @@ func checkAuthor(need string, w Who, rec *store.Record, verb string) error {
 	return errf(403, "not_author", "只有这条记录的创建者（%s）和所有者可以%s它", rec.ByName, verb)
 }
 
-func (r *Runtime) insert(tx *store.Tx, aid string, c *decl.Conn, w Who, key *string, data map[string]any) (*store.Record, error) {
+func (r *Runtime) insert(tx store.DataTx, c *decl.Conn, w Who, key *string, data map[string]any) (*store.Record, error) {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
@@ -532,32 +533,29 @@ func (r *Runtime) insert(tx *store.Tx, aid string, c *decl.Conn, w Who, key *str
 	if len(b) > maxRecordBytes {
 		return nil, errf(413, "record_too_large", "一条记录最大 %d KB，这条有 %.1f KB", maxRecordBytes>>10, float64(len(b))/1024)
 	}
-	var n, id, total int64
-	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id),0)+1 FROM rt_records WHERE artifact_id=? AND conn=?`, aid, c.Name).Scan(&n, &id); err != nil {
+	n, err := tx.Count(c.Name)
+	if err != nil {
 		return nil, err
 	}
 	if n >= int64(c.Limit) {
 		return nil, errf(413, "limit_reached", "%s 已有 %d 条记录，达到上限。删掉不用的记录，或在声明里调高 limit（最大 %d）", c.Name, n, decl.MaxLimit)
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(length(data)),0) FROM rt_records WHERE artifact_id=?`, aid).Scan(&total); err != nil {
+	total, err := tx.Bytes()
+	if err != nil {
 		return nil, err
 	}
 	if total+int64(len(b)) > maxArtifactBytes {
 		return nil, errf(413, "data_full", "这个 artifact 的运行数据已达上限 %d MB", maxArtifactBytes>>20)
 	}
 	now := r.Now().Unix()
-	var k any
-	if key != nil {
-		k = *key
-	}
-	if _, err := tx.Exec(`INSERT INTO rt_records(artifact_id,conn,id,kind,key,data,by_id,by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		aid, c.Name, id, c.Use, k, string(b), w.PID, w.Name, now, now); err != nil {
+	rec := &store.Record{Conn: c.Name, Kind: c.Use, Key: key, Data: b, ByID: w.PID, ByName: w.Name, CreatedAt: now, UpdatedAt: now}
+	if err := tx.Insert(rec); err != nil {
 		return nil, err
 	}
-	return &store.Record{ArtifactID: aid, Conn: c.Name, ID: id, Kind: c.Use, Key: key, Data: b, ByID: w.PID, ByName: w.Name, CreatedAt: now, UpdatedAt: now}, nil
+	return rec, nil
 }
 
-func (r *Runtime) save(tx *store.Tx, rec *store.Record, data map[string]any) (map[string]any, error) {
+func (r *Runtime) save(tx store.DataTx, rec *store.Record, data map[string]any) (map[string]any, error) {
 	b, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
@@ -565,18 +563,17 @@ func (r *Runtime) save(tx *store.Tx, rec *store.Record, data map[string]any) (ma
 	if len(b) > maxRecordBytes {
 		return nil, errf(413, "record_too_large", "一条记录最大 %d KB", maxRecordBytes>>10)
 	}
-	var total int64
-	if err := tx.QueryRow(`SELECT COALESCE(SUM(length(data)),0) FROM rt_records WHERE artifact_id=?`, rec.ArtifactID).Scan(&total); err != nil {
+	total, err := tx.Bytes()
+	if err != nil {
 		return nil, err
 	}
 	if total-int64(len(rec.Data))+int64(len(b)) > maxArtifactBytes {
 		return nil, errf(413, "data_full", "这个 artifact 的运行数据已达上限 %d MB", maxArtifactBytes>>20)
 	}
-	now := r.Now().Unix()
-	if _, err := tx.Exec(`UPDATE rt_records SET data=?, updated_at=? WHERE artifact_id=? AND conn=? AND id=?`, string(b), now, rec.ArtifactID, rec.Conn, rec.ID); err != nil {
+	rec.Data, rec.UpdatedAt = b, r.Now().Unix()
+	if err := tx.Save(rec); err != nil {
 		return nil, err
 	}
-	rec.Data, rec.UpdatedAt = b, now
 	return map[string]any{"item": Item(rec)}, nil
 }
 
@@ -617,4 +614,60 @@ func intArg(args map[string]any, name string) (int64, error) {
 		}
 	}
 	return 0, errf(400, "bad_id", "%s 必须是记录编号（正整数），例如 {\"%s\":3}", name, name)
+}
+
+// ---------- 汇总与清理 ----------
+
+// InboxItem 是跨 artifact 汇总的待处理交付。
+type InboxItem struct {
+	store.Record
+	Title string
+}
+
+// Inbox 返回用户名下 artifact（不含回收站）里尚未完成的交付，按交付时间排序。
+func (r *Runtime) Inbox(ownerID int64, limit int) ([]InboxItem, error) {
+	out := []InboxItem{}
+	ids := r.Store.ArtifactIDsByOwner(ownerID)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	recs, err := r.Data.Find(store.Filter{Artifacts: ids, Kind: "inbox", Field: "status", Equals: "open", Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	arts := map[string]*store.Artifact{}
+	for _, rec := range recs {
+		a, ok := arts[rec.ArtifactID]
+		if !ok {
+			a, _ = r.Store.ArtifactByID(rec.ArtifactID)
+			arts[rec.ArtifactID] = a
+		}
+		if a == nil || a.DeletedAt != nil {
+			continue
+		}
+		out = append(out, InboxItem{Record: rec, Title: a.Title})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// Sweep 删除已经彻底删除的 artifact 留下的运行数据，返回清理的 artifact 数。在写节点上定期调用。
+func (r *Runtime) Sweep() (int, error) {
+	ids, err := r.Data.ArtifactIDs()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range ids {
+		if r.Store.ArtifactExists(id) {
+			continue
+		}
+		if err := r.Data.Purge(id); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

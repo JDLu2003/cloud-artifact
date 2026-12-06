@@ -23,6 +23,7 @@ import (
 	"vps-artifact/internal/auth"
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
+	"vps-artifact/internal/lint"
 	"vps-artifact/internal/metrics"
 	"vps-artifact/internal/runtime"
 	"vps-artifact/internal/skillpack"
@@ -57,7 +58,7 @@ func setup(t *testing.T) *env {
 	}
 	cfg := &config.Config{DataDir: dir, MaxBodyMB: 16, AdminUser: "admin"}
 	signer := auth.NewSigner("test-secret")
-	svc := &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, Signer: signer, LibExists: LibExists(libFS)}
+	svc := &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, Signer: signer, LibExists: LibExists(libFS), Lint: lint.Default()}
 	data, err := sqlite.OpenData(filepath.Join(dir, "runtime.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +123,10 @@ func TestAgentAPIAndAccess(t *testing.T) {
 		t.Fatalf("create: %d %v", r.StatusCode, out)
 	}
 	id := out["id"].(string)
+
+	if r, rs := e.call(t, "GET", "/api/v1/check/rules", e.key, nil); r.StatusCode != 200 || len(rs["rules"].([]any)) == 0 {
+		t.Fatalf("rules: %d %v", r.StatusCode, rs)
+	}
 
 	// 持链接可看：匿名可以看当前版本，内容带沙箱 CSP
 	resp, err := http.Get(e.ts.URL + "/c/" + id + "/v1/-/")

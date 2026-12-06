@@ -27,29 +27,30 @@ type Input struct {
 	LibExists func(string) bool // 判断 /_lib/ 下的路径是否存在
 }
 
-// Check 运行全部规则。结果按严重程度排序。
-func Check(in Input) []Warning {
+// Check 按规则集检查一个版本的文件。结果按严重程度排序。
+func (p *Policy) Check(in Input) []Warning {
+	pol := p
 	var ws []Warning
 	names := make([]string, 0, len(in.Files))
-	for p := range in.Files {
-		names = append(names, p)
+	for name := range in.Files {
+		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, p := range names {
-		src := in.Files[p]
-		ext := strings.ToLower(path.Ext(p))
+	for _, name := range names {
+		src := in.Files[name]
+		ext := strings.ToLower(path.Ext(name))
 		switch ext {
 		case ".html", ".htm":
-			ws = append(ws, checkHTML(p, src, in)...)
+			ws = append(ws, pol.checkHTML(name, src, in)...)
 		case ".md", ".markdown":
-			ws = append(ws, checkMarkdown(p, src, in)...)
+			ws = append(ws, pol.checkMarkdown(name, src, in)...)
 		case ".svg":
-			if p == in.Entry {
-				ws = append(ws, checkText(p, VisibleText(src), 0)...)
+			if name == in.Entry {
+				ws = append(ws, pol.checkProse(name, VisibleText(src), nil, 0)...)
 			}
 		}
 	}
-	ws = append(ws, checkConnections(in)...)
+	ws = append(ws, pol.checkConnections(in)...)
 	rank := map[string]int{"error": 0, "warn": 1, "info": 2}
 	sort.SliceStable(ws, func(i, j int) bool { return rank[ws[i].Level] < rank[ws[j].Level] })
 	return ws
@@ -92,70 +93,59 @@ var (
 	reHTTPOnly    = regexp.MustCompile(`(?i)^http://`)
 )
 
-func checkHTML(file string, src []byte, in Input) []Warning {
+func (p *Policy) checkHTML(file string, src []byte, in Input) []Warning {
 	var ws []Warning
 	d := scanHTML(src)
 	isEntry := file == in.Entry
 	if isEntry && d.Title == "" {
-		ws = append(ws, Warning{Level: "warn", Rule: "missing-title", File: file,
-			Message: "页面没有 <title>。标题会显示在浏览器标签和列表里，写一个 2–12 字的名称。"})
+		ws = append(ws, p.warn("missing-title", file, 0, nil, nil)...)
 	}
 	if d.HasHTMLTag && !d.HasViewport {
-		ws = append(ws, Warning{Level: "warn", Rule: "missing-viewport", File: file,
-			Message: `页面自带 <html> 骨架但缺少 <meta name="viewport" content="width=device-width, initial-scale=1">，手机上会缩成一团。`})
+		ws = append(ws, p.warn("missing-viewport", file, 0, nil, nil)...)
 	}
 	for _, s := range d.Scripts {
 		if k, _ := resolveRef(file, s); k == "external" {
 			if reHTTPOnly.MatchString(s) {
-				ws = append(ws, Warning{Level: "error", Rule: "insecure-script", File: file, Message: "外链脚本用了 http://，请改为 https:// 或使用 /_lib 内置库。", Examples: []string{short(s, 90)}})
+				ws = append(ws, p.warn("insecure-script", file, 0, []string{short(s, 90)}, nil)...)
 			} else if !allowed(originOf(s), in.Allowlist) {
-				ws = append(ws, Warning{Level: "error", Rule: "blocked-script", File: file, Message: "脚本来源不在白名单内，会被浏览器拦截。改用 /_lib 内置库或白名单 CDN。", Examples: []string{short(s, 90)}})
+				ws = append(ws, p.warn("blocked-script", file, 0, []string{short(s, 90)}, nil)...)
 			}
 		}
 	}
 	for _, s := range d.Styles {
 		if k, _ := resolveRef(file, s); k == "external" && !allowed(originOf(s), in.Allowlist) {
-			ws = append(ws, Warning{Level: "error", Rule: "blocked-style", File: file, Message: "外链样式表来源不在白名单内，会被拦截。把 CSS 写进页面或放进包里。", Examples: []string{short(s, 90)}})
+			ws = append(ws, p.warn("blocked-style", file, 0, []string{short(s, 90)}, nil)...)
 		}
 	}
-	ws = append(ws, checkRefs(file, d.Refs, in)...)
+	ws = append(ws, p.checkRefs(file, d.Refs, in)...)
 	if d.ImgNoAlt > 0 {
-		ws = append(ws, Warning{Level: "warn", Rule: "img-alt", File: file, Count: d.ImgNoAlt,
-			Message: "图片缺少 alt。写清图片表达了什么；纯装饰图写 alt=\"\"。", Examples: d.ImgNoAltEx})
+		ws = append(ws, p.warn("img-alt", file, d.ImgNoAlt, d.ImgNoAltEx, nil)...)
 	}
 	if bytes.Contains(src, []byte("TEMPLATE-SAMPLE")) {
-		ws = append(ws, Warning{Level: "error", Rule: "template-sample", File: file,
-			Message: "页面还带着模板的 TEMPLATE-SAMPLE 标记。确认示例内容（标题、数字、图表数据、示意图）都换成了真实内容，然后删掉这行注释。"})
+		ws = append(ws, p.warn("template-sample", file, 0, nil, nil)...)
 	}
 	if isEntry {
 		if reLorem.Match(src) {
-			ws = append(ws, Warning{Level: "error", Rule: "placeholder", File: file, Message: "页面里有 lorem ipsum 占位文字，换成真实内容。"})
+			ws = append(ws, p.warn("placeholder", file, 0, nil, nil)...)
 		}
 		if reVH.Match(src) {
-			ws = append(ws, Warning{Level: "info", Rule: "viewport-height", File: file,
-				Message: "用了 100vh 高度。首屏通常应按内容定高；全屏应用请用 html,body{height:100%}。"})
+			ws = append(ws, p.warn("viewport-height", file, 0, nil, nil)...)
 		}
 		if !reDarkMode.Match(src) && !reColorScheme.Match(src) && !cssDeclaresDark(in) {
-			ws = append(ws, Warning{Level: "info", Rule: "no-dark-mode", File: file,
-				Message: "没有暗色主题。用颜色 token + prefers-color-scheme 提供暗色，或明确只做单一主题并写死背景色。"})
+			ws = append(ws, p.warn("no-dark-mode", file, 0, nil, nil)...)
 		}
 		if reLocalStor.Match(src) && !reTry.Match(src) {
-			ws = append(ws, Warning{Level: "warn", Rule: "storage-unguarded", File: file,
-				Message: "页面在沙箱中运行，访问 localStorage 会抛异常。读写都要包在 try/catch 里，并保证没有存储时页面照常显示。"})
+			ws = append(ws, p.warn("storage-unguarded", file, 0, nil, nil)...)
 		}
 	}
 	if hasBigDataURI(src, 1400000) {
-		ws = append(ws, Warning{Level: "warn", Rule: "large-inline-data", File: file,
-			Message: "页面内嵌了超过 1MB 的 base64 数据。把图片作为单独文件放进包里，用相对路径引用。"})
+		ws = append(ws, p.warn("large-inline-data", file, 0, nil, nil)...)
 	}
-	if len(d.HeadingTexts) > 0 {
-		ws = append(ws, checkHeadings(file, d.HeadingTexts)...)
-	}
-	ws = append(ws, checkText(file, d.Text, d.StrongCount)...)
+	ws = append(ws, p.checkProse(file, d.Text, d.HeadingTexts, d.StrongCount)...)
 	return ws
 }
 
-func checkRefs(file string, refs []string, in Input) []Warning {
+func (p *Policy) checkRefs(file string, refs []string, in Input) []Warning {
 	var missing, rootMissing []string
 	seen := map[string]bool{}
 	for _, r := range refs {
@@ -185,12 +175,10 @@ func checkRefs(file string, refs []string, in Input) []Warning {
 	}
 	var ws []Warning
 	if len(missing) > 0 {
-		ws = append(ws, Warning{Level: "error", Rule: "missing-file", File: file, Count: len(missing),
-			Message: "引用了包里不存在的文件。把文件一起发布，或修正相对路径。", Examples: firstN(missing, 5)})
+		ws = append(ws, p.warn("missing-file", file, len(missing), firstN(missing, 5), nil)...)
 	}
 	if len(rootMissing) > 0 {
-		ws = append(ws, Warning{Level: "error", Rule: "bad-root-path", File: file, Count: len(rootMissing),
-			Message: "以 / 开头的路径指向服务根目录，不是你的包。包内文件请用相对路径；内置库请核对 /_lib 下的实际路径。", Examples: firstN(rootMissing, 5)})
+		ws = append(ws, p.warn("bad-root-path", file, len(rootMissing), firstN(rootMissing, 5), nil)...)
 	}
 	return ws
 }
@@ -206,58 +194,6 @@ func firstN(s []string, n int) []string {
 	return out
 }
 
-var reEmojiStart = regexp.MustCompile(`^[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}\x{2705}\x{274C}]`)
-
-var reHeadColon = regexp.MustCompile(`\p{Han}[^：:]{0,20}[：]|[A-Za-z0-9/]{1,20}[：]`)
-
-// 数量词，不设例外（“第一次”“同一个”“一次性”同样在内）。单句文案查“一 + 量词”；标题查所有数词 + 量词。
-const quantUnits = `(个|份|次|张|条|套|台|段|场|组|种|项|步|层|行|处|类|批|轮|篇|页|句|件|点)`
-
-var (
-	reQuant     = regexp.MustCompile(`一` + quantUnits)
-	reHeadQuant = regexp.MustCompile(`[一两二三四五六七八九十几]+` + quantUnits + `|\d+\s*` + quantUnits)
-)
-
-// 疑问句标题：带问号，或带疑问词（不加问号也算）。
-var reHeadQuestion = regexp.MustCompile(`[？?]|[吗呢]$|为什么|为何|如何|怎么|怎样|是否|能否|可否|什么|哪些|哪个|哪里|哪种|多少|要不要|该不该|(?i)^(why|how|what|when|where|which|who|is|are|do|does|can|should)\b.*\?$`)
-
-func checkHeadings(file string, hs []string) []Warning {
-	var ws []Warning
-	var emoji, colon, quant, question []string
-	for _, h := range hs {
-		h = strings.TrimSpace(h)
-		if reEmojiStart.MatchString(h) {
-			emoji = append(emoji, h)
-		}
-		if reHeadQuestion.MatchString(h) {
-			question = append(question, h)
-		}
-		if reHeadQuant.MatchString(h) {
-			quant = append(quant, h)
-		}
-		if reHeadColon.MatchString(h) && !strings.HasSuffix(h, "：") {
-			colon = append(colon, h)
-		}
-	}
-	if len(emoji) > 0 {
-		ws = append(ws, Warning{Level: "warn", Rule: "emoji-heading", File: file, Count: len(emoji),
-			Message: "标题以 emoji 开头。emoji 不承担信息，去掉；需要图标就用真正的图标或图示。", Examples: firstN(emoji, 3)})
-	}
-	if len(question) > 0 {
-		ws = append(ws, Warning{Level: "warn", Rule: "heading-question", File: file, Count: len(question),
-			Message: "标题是疑问句，或带“为什么”“怎么”“如何”“是否”“什么”这类疑问词（不加问号也算）。标题不用疑问句，重写。", Examples: firstN(question, 6)})
-	}
-	if len(quant) > 0 {
-		ws = append(ws, Warning{Level: "warn", Rule: "heading-quantifier", File: file, Count: len(quant),
-			Message: "标题里有数量词（“一个”“一次”“同一个”“第一次”“三份”“20 行”）。这类写法绝大多数不携带信息，默认删掉或重写标题。只有当这个数量就是读者要带走的结论、换一个数标题的意思就变了，才保留。", Examples: firstN(quant, 6)})
-	}
-	if len(colon) >= 3 && len(colon)*2 >= len(hs) {
-		ws = append(ws, Warning{Level: "warn", Rule: "heading-colon", File: file, Count: len(colon),
-			Message: fmt.Sprintf("%d 个标题里有 %d 个是“话题：结论”的冒号句式，读起来像套模板。结论式标题直接写成一句话，主标题不加冒号副标题。", len(hs), len(colon)), Examples: firstN(colon, 4)})
-	}
-	return ws
-}
-
 // ---- Markdown ----
 
 var (
@@ -271,7 +207,7 @@ var (
 	reFrontMat  = regexp.MustCompile(`(?s)\A---\n.*?\n---\n`)
 )
 
-func checkMarkdown(file string, src []byte, in Input) []Warning {
+func (p *Policy) checkMarkdown(file string, src []byte, in Input) []Warning {
 	var ws []Warning
 	s := string(src)
 	s = reFrontMat.ReplaceAllString(s, "")
@@ -288,27 +224,26 @@ func checkMarkdown(file string, src []byte, in Input) []Warning {
 	for _, m := range reMdLink.FindAllStringSubmatch(body, -1) {
 		refs = append(refs, m[2])
 	}
-	ws = append(ws, checkRefs(file, refs, in)...)
+	ws = append(ws, p.checkRefs(file, refs, in)...)
 	if noAlt > 0 {
-		ws = append(ws, Warning{Level: "warn", Rule: "img-alt", File: file, Count: noAlt, Message: "图片缺少说明文字 ![说明](路径)。"})
+		ws = append(ws, p.warn("img-alt", file, noAlt, nil, nil)...)
 	}
 	if strings.Contains(s, "TEMPLATE-SAMPLE") {
-		ws = append(ws, Warning{Level: "error", Rule: "template-sample", File: file, Message: "还带着模板的 TEMPLATE-SAMPLE 标记，替换示例内容后删掉它。"})
+		ws = append(ws, p.warn("template-sample", file, 0, nil, nil)...)
 	}
 	if reLorem.MatchString(body) {
-		ws = append(ws, Warning{Level: "error", Rule: "placeholder", File: file, Message: "有 lorem ipsum 占位文字。"})
+		ws = append(ws, p.warn("placeholder", file, 0, nil, nil)...)
 	}
 	var heads []string
 	for _, m := range reMdHeading.FindAllStringSubmatch(body, -1) {
 		heads = append(heads, m[1])
 	}
-	ws = append(ws, checkHeadings(file, heads)...)
 	bold := len(reMdBold.FindAllString(body, -1))
 	text := reMdImage.ReplaceAllString(body, "$1")
 	text = reMdLink.ReplaceAllString(text, "$1")
 	text = reHTMLTag.ReplaceAllString(text, "")
 	text = strings.NewReplacer("**", "", "__", "", "#", "", "> ", "", "|", "\n").Replace(text)
-	ws = append(ws, checkText(file, text, bold)...)
+	ws = append(ws, p.checkProse(file, text, heads, bold)...)
 	return ws
 }
 

@@ -41,6 +41,7 @@ type Service struct {
 	Cfg       *config.Config
 	Signer    *auth.Signer
 	LibExists func(string) bool
+	Lint      *lint.Policy // 发布前检查的规则
 
 	// Replicate 在元数据提交前把新写入的文件推送给其他机器（多机时由 main 设置）；
 	// 返回错误表示副本数不足，本次发布失败。
@@ -301,7 +302,7 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (*PublishResult,
 	} else if _, ok := manifest[decl.File]; ok {
 		return nil, errf(400, "bad_declaration", "%s 读取失败", decl.File)
 	}
-	warnings := lint.Check(lint.Input{Files: texts, AllPaths: allPaths, Entry: entry, Allowlist: st.CDNAllowlist, LibExists: s.LibExists})
+	warnings := s.Lint.Check(lint.Input{Files: texts, AllPaths: allPaths, Entry: entry, Allowlist: st.CDNAllowlist, LibExists: s.LibExists})
 
 	// 5. 元数据
 	title := ""

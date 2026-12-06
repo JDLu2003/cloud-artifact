@@ -10,6 +10,7 @@ import (
 	"vps-artifact/internal/auth"
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
+	"vps-artifact/internal/lint"
 	"vps-artifact/internal/store"
 	"vps-artifact/internal/store/sqlite"
 )
@@ -32,7 +33,7 @@ func newTestService(t *testing.T) (*Service, Actor) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{PublicURL: "http://example.test", DataDir: dir, MinFreeDiskMB: 0}
-	svc := &Service{Store: st, Blobs: bl, Cfg: cfg, Signer: auth.NewSigner("k")}
+	svc := &Service{Store: st, Blobs: bl, Cfg: cfg, Signer: auth.NewSigner("k"), Lint: lint.Default()}
 	return svc, Actor{User: u, IP: "127.0.0.1"}
 }
 

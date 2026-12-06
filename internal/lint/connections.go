@@ -17,14 +17,14 @@ var (
 )
 
 // checkConnections 检查声明文件，以及页面引用的连接是否都已声明。
-func checkConnections(in Input) []Warning {
+func (pol *Policy) checkConnections(in Input) []Warning {
 	var ws []Warning
 	src, hasDecl := in.Files[decl.File]
 	var d *decl.Decl
 	if hasDecl {
 		var err error
 		if d, err = decl.Parse(src); err != nil {
-			ws = append(ws, Warning{Level: "error", Rule: "bad-declaration", File: decl.File, Message: err.Error()})
+			ws = append(ws, pol.warn("bad-declaration", decl.File, 0, nil, map[string]string{"detail": err.Error()})...)
 		}
 	}
 	names := make([]string, 0, len(in.Files))
@@ -41,8 +41,7 @@ func checkConnections(in Input) []Warning {
 		b := in.Files[p]
 		refs := append(reConnAttr.FindAllSubmatch(b, -1), reConnectRef.FindAllSubmatch(b, -1)...)
 		if (ext == ".html" || ext == ".htm") && (reArtTag.Match(b) || len(refs) > 0) && !reArtLib.Match(b) && !importsArtJS(b, in) {
-			ws = append(ws, Warning{Level: "error", Rule: "art-missing-lib", File: p,
-				Message: `页面用了 art- 组件或 art.connect，但没有加载 <script src="/_lib/art.js"></script>。`})
+			ws = append(ws, pol.warn("art-missing-lib", p, 0, nil, nil)...)
 		}
 		for _, m := range refs {
 			n := string(m[1])
@@ -56,8 +55,9 @@ func checkConnections(in Input) []Warning {
 		return ws
 	}
 	if !hasDecl {
-		ws = append(ws, Warning{Level: "error", Rule: "missing-declaration", File: decl.File,
-			Message: "页面用到了连接 " + strings.Join(sortedKeys(used), "、") + "，但版本里没有 artifact.json。例如 {\"connections\":{\"" + sortedKeys(used)[0] + "\":\"store\"}}"})
+		names := sortedKeys(used)
+		ws = append(ws, pol.warn("missing-declaration", decl.File, 0, nil, map[string]string{
+			"detail": strings.Join(names, "、"), "example": `{"connections":{"` + names[0] + `":"store"}}`})...)
 		return ws
 	}
 	if d == nil {
@@ -70,8 +70,7 @@ func checkConnections(in Input) []Warning {
 		}
 	}
 	if len(unknown) > 0 {
-		ws = append(ws, Warning{Level: "error", Rule: "unknown-connection", File: decl.File, Count: len(unknown),
-			Message: "页面引用了声明里没有的连接。在 artifact.json 的 connections 里加上，或改成已声明的名字。", Examples: firstN(unknown, 5)})
+		ws = append(ws, pol.warn("unknown-connection", decl.File, len(unknown), firstN(unknown, 5), nil)...)
 	}
 	return ws
 }

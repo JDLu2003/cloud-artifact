@@ -25,6 +25,7 @@
 | `ARTIFACT_TRUST_PROXY` | `false` | 在反向代理后面时设为 `true` |
 | `ARTIFACT_CONTENT_ORIGIN` | 空 | artifact 内容使用的独立源（见下文） |
 | `ARTIFACT_SECRET` | 空 | 签名密钥；留空则自动生成并存在数据库里 |
+| `ARTIFACT_LINT_RULES` | 空 | 自定义检查规则的目录，叠加在内置规则上，见 [lint-rules.md](lint-rules.md) |
 
 ## 资源限制
 

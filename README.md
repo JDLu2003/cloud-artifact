@@ -117,6 +117,8 @@ agent 平时只读 `SKILL.md`（约 100 行）。需要共享数据或交给 age
 
 检查只提示，不阻止发布。本地也可以运行 `artifactd check <目录>`。
 
+规则写在 `internal/lint/rules/*.yaml` 里，代码只提供检查方式。`art rules` 或 `artifactd rules` 列出当前生效的规则；部署方可以用 `ARTIFACT_LINT_RULES` 指定自己的规则目录，增删禁用词、调整级别或关闭某条规则，不用重新编译。细节见 [docs/lint-rules.md](docs/lint-rules.md)。
+
 ## 版本与对比
 
 - 每次发布、局部编辑或回滚都生成一个新版本，旧版本只读。
@@ -174,6 +176,7 @@ docker compose exec artifact artifactd user passwd admin         # 重置密码�
 docker compose exec artifact artifactd prompt alice              # 给 alice 签发新密钥并打印提示词
 docker compose exec artifact artifactd gc                        # 立即清理无引用文件
 docker compose exec artifact artifactd check /data/some-dir      # 对目录运行发布前检查
+docker compose exec artifact artifactd rules                     # 列出当前生效的检查规则
 ```
 
 ### 备份
@@ -221,7 +224,8 @@ internal/store/storetest/  接口的契约测试，换存储后端时用它验�
 internal/blob/        按 sha256 寻址的文件存储
 internal/auth/        密钥、密码、会话、签名链接、限流
 internal/artifact/    发布、版本、局部编辑、回滚、对比、HTML 包装、Markdown 渲染
-internal/lint/        发布前检查（页面规范、中英文写作规范、连接声明）
+internal/lint/        发布前检查的引擎：文本单元、规则类型、规则文件的读取与合并
+internal/lint/rules/  默认检查规则（词表、正则、阈值、级别、提示），改规则只改这里
 internal/decl/        连接声明 artifact.json 的解析，各后端的动作与默认角色
 internal/runtime/     连接的读写、事件、参与者与推送
 internal/metrics/     进程、容器、磁盘与请求指标

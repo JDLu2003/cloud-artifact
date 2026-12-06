@@ -161,6 +161,6 @@
 
 英文页面同样遵守以上原则，另外避免这些常见的 AI 腔措辞：
 
-delve, tapestry, testament to, in today's fast-paced world, it's worth noting, seamless(ly), leverage, unlock, elevate, game-changer, revolutionize, navigate the complexities, ever-evolving, in conclusion, not just X but Y。
+delve, tapestry, testament to, in today's fast-paced world, it's worth noting, seamless(ly), leverage, unlock, elevate, game-changer, revolutionize, navigate the complexities, ever-evolving, in conclusion, not just X but Y。`art check` 会报出这类措辞，完整列表用 `art rules en-ai-phrase` 查看。
 
 用简单的动词，主动语态，短句；标题用句子大小写（只大写首字母和专有名词）。

@@ -177,12 +177,17 @@ func (s *Server) apiCheck(w http.ResponseWriter, r *http.Request, a artifact.Act
 			}
 		}
 	}
-	ws := lint.Check(lint.Input{Files: texts, AllPaths: all, Entry: entry, Allowlist: s.Store.Settings().CDNAllowlist, LibExists: LibExists(s.LibFS)})
+	ws := s.Svc.Lint.Check(lint.Input{Files: texts, AllPaths: all, Entry: entry, Allowlist: s.Store.Settings().CDNAllowlist, LibExists: LibExists(s.LibFS)})
 	if ws == nil {
 		ws = []lint.Warning{}
 	}
 	e, wn, i := lint.Summary(ws)
 	writeJSON(w, 200, map[string]any{"entry": entry, "warnings": ws, "summary": map[string]int{"error": e, "warn": wn, "info": i}})
+}
+
+// apiRules 列出当前生效的检查规则（含部署方的覆盖和已关闭的规则）。
+func (s *Server) apiRules(w http.ResponseWriter, r *http.Request, a artifact.Actor) {
+	writeJSON(w, 200, map[string]any{"rules": s.Svc.Lint.Rules()})
 }
 
 func (s *Server) apiCreate(w http.ResponseWriter, r *http.Request, a artifact.Actor) {

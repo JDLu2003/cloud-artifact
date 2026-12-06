@@ -12,6 +12,7 @@ import (
 	"vps-artifact/internal/auth"
 	"vps-artifact/internal/blob"
 	"vps-artifact/internal/config"
+	"vps-artifact/internal/lint"
 	"vps-artifact/internal/store"
 	"vps-artifact/internal/store/sqlite"
 )
@@ -36,7 +37,7 @@ func newR2Service(t *testing.T) (*Service, Actor, *s3test.Fake) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{PublicURL: "https://art.ex.com", DataDir: dir}
-	svc := &Service{Store: st, Blobs: bl, Cfg: cfg, Signer: auth.NewSigner("k"), SharedBlobs: true,
+	svc := &Service{Store: st, Blobs: bl, Cfg: cfg, Signer: auth.NewSigner("k"), Lint: lint.Default(), SharedBlobs: true,
 		RenderMarkdown: func(art *store.Artifact, src []byte) ([]byte, error) {
 			return []byte("<h1>" + art.Title + "</h1>" + string(src)), nil
 		}}

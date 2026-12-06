@@ -1,0 +1,27 @@
+# 英文措辞。只在英文为主的文字上运行。
+rules:
+  - id: en-ai-phrase
+    level: warn
+    kind: phrases
+    lang: en
+    max_examples: 8
+    message: 出现常见的 AI 腔英文措辞。换成具体、平实的说法。
+    patterns:
+      - {name: delve, regex: '(?i)\bdelv(e|es|ing)\b'}
+      - {name: tapestry, regex: '(?i)\btapestry\b'}
+      - {name: testament to, regex: '(?i)\btestament to\b'}
+      - {name: "in today's … world", regex: "(?i)\\bin today'?s [a-z -]{0,20}(world|landscape|era)\\b"}
+      - {name: "it's worth noting", regex: "(?i)\\bit'?s worth noting\\b|\\bit is worth noting\\b"}
+      - {name: seamless(ly), regex: '(?i)\bseamless(ly)?\b'}
+      - {name: leverage, regex: '(?i)\bleverag(e|es|ing)\b'}
+      - {name: unlock, regex: '(?i)\bunlock(s|ing)? the\b'}
+      - {name: elevate, regex: '(?i)\belevat(e|es|ing)\b'}
+      - {name: game-changer, regex: '(?i)\bgame[- ]chang(er|ing)\b'}
+      - {name: revolutionize, regex: '(?i)\brevolutioni[sz](e|es|ing)\b'}
+      - {name: in conclusion, regex: '(?i)\bin conclusion\b'}
+      - {name: navigate the …, regex: '(?i)\bnavigat(e|ing) the (complex|ever)'}
+      - {name: ever-evolving, regex: '(?i)\bever-(evolving|changing)\b'}
+      - {name: not just … but, regex: '(?i)\bnot just [^.]{1,40}\bbut\b'}
+    examples:
+      hit: [Let's delve into how we leverage caching to unlock the full potential.]
+      pass: [We cache session data in Redis to cut login latency.]

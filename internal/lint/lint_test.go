@@ -18,7 +18,7 @@ func run(html string, paths ...string) map[string]Warning {
 	for _, p := range paths {
 		all[p] = true
 	}
-	return rules(Check(Input{
+	return rules(Default().Check(Input{
 		Files:     map[string][]byte{"index.html": []byte(html)},
 		AllPaths:  all,
 		Entry:     "index.html",
@@ -84,7 +84,7 @@ func TestTemplateTells(t *testing.T) {
 }
 
 func TestMarkdown(t *testing.T) {
-	ws := Check(Input{
+	ws := Default().Check(Input{
 		Files:    map[string][]byte{"index.md": []byte("# 标题\n\n![](img/x.png)\n\n**一** **二** **三** **四** **五** **六** 这是正文这是正文这是正文这是正文这是正文。\n\n```\n随着技术的飞速发展\n```\n")},
 		AllPaths: map[string]bool{"index.md": true},
 		Entry:    "index.md",

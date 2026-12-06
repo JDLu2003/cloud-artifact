@@ -1,0 +1,83 @@
+# 中文排版：空格、标点、引号、破折号。
+rules:
+  - id: zh-spacing
+    level: warn
+    kind: consistency
+    lang: zh
+    max_examples: 4
+    message: 中文与英文、数字之间缺少空格（本服务约定加一个半角空格，例：“部署到 3 台服务器上”“使用 GitHub 登录”）。
+    message_mixed: 中英文间距不一致：{present} 处有空格，{count} 处没有。统一加一个半角空格。
+    patterns:
+      - regex: \p{Han}[A-Za-z0-9]|[A-Za-z0-9]\p{Han}
+    counter: \p{Han} [A-Za-z0-9]|[A-Za-z0-9] \p{Han}
+    examples:
+      hit: [我们使用GitHub登录。]
+      pass: [我们使用 GitHub 登录。]
+
+  - id: zh-punctuation
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    max_examples: 4
+    message: 中文句子里用了半角标点。中文语境用全角：，。；：！？（）
+    patterns:
+      - regex: \p{Han}[,;:!?]|[,;:!?]\p{Han}|\p{Han}\.(\s|$|\p{Han})|\p{Han}\(|\)\p{Han}
+    examples:
+      hit: ['我们完成了迁移,效果很好.']
+      pass: [我们完成了迁移，效果很好。]
+
+  - id: zh-repeated-punct
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    max_examples: 3
+    message: 重复标点或用英文句点代替省略号。不叠用标点；省略号写作“……”。
+    patterns:
+      - regex: ！{2,}|？{2,}|。{2,}|，{2,}|!!+|\?\?+|\p{Han}\.{3,}|\.{3,}\p{Han}|。。。
+    examples:
+      hit: [效果非常好！！]
+      pass: [效果很好。]
+
+  - id: zh-quotes
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    max_examples: 3
+    message: 中文内容用了直引号 "…"。改用弯引号 “…”，引号内再引用用 ‘…’。
+    patterns:
+      - regex: '"[^"\n]{0,40}\p{Han}[^"\n]{0,40}"'
+    examples:
+      hit: ['用户说"非常好用"。']
+      pass: [用户说“非常好用”。]
+
+  - id: zh-exclamation
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    min_count: 3
+    max_examples: 0
+    message: 感叹号 {count} 个。说明性文字基本不需要感叹号，用内容本身说服读者。
+    patterns:
+      - regex: ！|\p{Han}!
+    examples:
+      hit: [上线了！速度更快！体验更好！]
+      pass: [上线了。]
+
+  - id: zh-dash
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    min_count: 3
+    min_per_mille: 3
+    max_examples: 3
+    message: 破折号偏多（每千字 {per_mille} 个）。插入语改成独立短句，解释改用冒号或括号。
+    patterns:
+      - regex: ——
+    examples:
+      hit: [缓存——尤其是会话缓存——决定了延迟——这是关键。]
+      pass: [会话缓存决定了延迟。]

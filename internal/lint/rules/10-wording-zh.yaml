@@ -1,0 +1,134 @@
+# 中文措辞：空话、套话、宏大开场、拔高。命中即提示，是否要改由作者判断。
+rules:
+  - id: zh-buzzword
+    level: warn
+    kind: phrases
+    lang: zh
+    max_examples: 8
+    message: 空泛大词或夸张词。换成具体的事实、数字或动作；“大幅提升”不如“从 3.2 秒降到 0.8 秒”。
+    words: [
+      赋能, 抓手, 闭环, 底层逻辑, 顶层设计, 颗粒度, 心智, 打法, 组合拳, 护城河,
+      降本增效, 提质增效, 全链路, 全方位, 全维度, 多维度, 深层次, 一站式, 无缝,
+      极致, 硬核, 重磅, 震撼, 颠覆, 革命性, 里程碑式, 史诗级, 划时代, 前所未有,
+      天花板, 黑科技, 王炸, 炸裂, 宝藏, 干货满满, 建议收藏, 质的飞跃, 指数级,
+      不可或缺, 至关重要, 举足轻重,
+    ]
+    examples:
+      hit: [我们对系统进行了全方位的优化，取得了质的飞跃。]
+      pass: [迁移后，高峰期登录接口的 P99 延迟从 1.8 秒降到 240 毫秒。]
+
+  - id: zh-filler
+    level: warn
+    kind: phrases
+    lang: zh
+    max_examples: 8
+    message: 套话连接词。删掉后多数句子更直接；需要转折或总结时用最朴素的词。
+    words: [
+      值得注意的是, 值得一提的是, 需要指出的是, 不难发现, 不难看出, 由此可见, 综上所述,
+      总而言之, 总的来说, 简而言之, 众所周知, 毋庸置疑, 显而易见, 不言而喻,
+      在某种意义上, 某种程度上, 让我们一起, 接下来让我们, 一起来看看, 深入探讨,
+      深度解析, 全面解析, 一文读懂, 一文看懂, 手把手,
+    ]
+    patterns:
+      - name: 让我们……
+        regex: 让我们(来|先|再|一起)?(看|聊|探索|深入|了解|回顾|拭目以待)
+    examples:
+      hit: [值得注意的是，缓存命中率在周末明显下降。, 接下来让我们看看具体的配置。]
+      pass: [缓存命中率在周末从 92% 降到 71%。]
+
+  - id: zh-grand-opener
+    level: warn
+    kind: phrases
+    lang: zh
+    message: 宏大的时代式开场。开头直接说读者要知道的事。
+    patterns:
+      - name: 随着……的发展
+        regex: 随着[^。，；！？\n]{1,20}的?(不断|快速|飞速|迅猛|日益|蓬勃)?(发展|进步|普及|演进)
+      - name: 在……时代/背景下
+        regex: 在[^。，；！？\n]{1,15}(时代|浪潮|大背景|背景)(下|中|里)
+      - name: 在当今
+        regex: 在当今|当今社会|当下这个
+    examples:
+      hit: [随着人工智能技术的飞速发展，企业纷纷开始部署大模型。]
+      pass: [上个月有三个团队开始在客服系统里使用大模型。]
+
+  - id: zh-elevation
+    level: warn
+    kind: phrases
+    lang: zh
+    message: 拔高或升华的句式。结尾停在结论、数据或下一步行动上，不替读者总结意义。
+    words: [未来可期, 拭目以待, 值得期待, 彰显了, 助力, 让我们共同]
+    patterns:
+      - name: 不仅是……更是……
+        regex: 不仅(仅)?是[^。！？\n]{1,30}(更|也|而且)是
+      - name: 这不仅……更……
+        regex: 这不仅[^。！？\n]{1,30}更
+      - name: 开启……新篇章
+        regex: (开启|翻开|书写|谱写|迎来)(了)?[^。！？\n]{0,10}新(篇章|纪元|征程|时代|高度)
+      - name: 迈向……新高度
+        regex: 迈(向|上)[^。！？\n]{0,10}新(高度|台阶|阶段)
+      - name: 扮演着……角色
+        regex: 扮演(着|了)[^。！？\n]{1,12}角色
+      - name: 发挥着……作用
+        regex: (发挥|起到)(着|了)?[^。！？\n]{0,10}作用
+      - name: 注入活力
+        regex: 注入(了)?(新的)?(活力|动力|动能|灵魂)
+      - name: 具有重要意义
+        regex: 具有[^。！？\n]{0,6}(重要|深远|里程碑|划时代)(的)?意义|意义深远
+    examples:
+      hit: [这不仅是一次升级，更是一次革新，为团队注入了新的活力。]
+      pass: [升级后，部署时间从 40 分钟缩短到 6 分钟。]
+
+  - id: zh-not-but
+    level: warn
+    kind: pattern
+    scope: text
+    lang: zh
+    min_count: 2
+    max_examples: 3
+    message: “不是……而是……”句式用了多次。直接说是什么，不必先立一个靶子。
+    patterns:
+      - regex: 不是[^。！？\n]{1,30}而是
+    examples:
+      hit: [问题不是带宽，而是延迟。瓶颈不是数据库，而是锁。]
+      pass: [问题出在延迟上。]
+
+  - id: zh-jinxing
+    level: info
+    kind: pattern
+    scope: text
+    lang: zh
+    min_count: 3
+    max_examples: 3
+    message: “进行/加以/予以 + 动词”偏多。直接用动词：“进行了优化”→“优化了”。
+    patterns:
+      - regex: (进行|加以|予以)(了)?\p{Han}{2}
+    examples:
+      hit: [我们对接口进行了优化，对日志加以整理，并对告警予以调整。]
+      pass: [我们优化了接口，整理了日志，调整了告警。]
+
+  - id: zh-de-chain
+    level: info
+    kind: pattern
+    scope: clause
+    lang: zh
+    max_runes: 80
+    max_examples: 3
+    message: 单个分句里“的”字堆叠（4 个及以上），读起来拗口。拆句或改用动词结构。
+    patterns:
+      - regex: (?:的[^的]*){4}
+    examples:
+      hit: [我们的团队的成员的工作的效率]
+      pass: [团队成员的工作效率]
+
+  - id: zh-long-sentence
+    level: info
+    kind: pattern
+    scope: sentence
+    lang: zh
+    max_examples: 3
+    message: 有超过 110 字的长句。一句话只讲一件事，拆成两三句。
+    patterns:
+      - regex: (?:\p{Han}[^\p{Han}]*){111}
+    examples:
+      pass: [这是一句不长的话。]

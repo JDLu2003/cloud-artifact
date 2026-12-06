@@ -118,6 +118,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/me", s.withKey(s.apiMe))
 	m.HandleFunc("GET /api/v1/libs", s.withKey(s.apiLibs))
 	m.HandleFunc("POST /api/v1/check", s.withKey(s.apiCheck))
+	m.HandleFunc("GET /api/v1/check/rules", s.withKey(s.apiRules))
 	m.HandleFunc("GET /api/v1/artifacts", s.withKey(s.apiList))
 	m.HandleFunc("POST /api/v1/artifacts", s.withKey(s.apiCreate))
 	m.HandleFunc("GET /api/v1/artifacts/{id}", s.withKey(s.apiGet))

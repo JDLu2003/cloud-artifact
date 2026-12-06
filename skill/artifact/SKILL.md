@@ -86,6 +86,7 @@ description: 把网页、文档、报告、幻灯片、图表、可视化和小�
 ```
 art whoami                              身份、配额、技能版本
 art check <目录>                        检查，不保存
+art rules [规则名]                      查看检查规则、词表和例句
 art publish <目录> -m 说明              发布或更新
 art publish <目录> --new                强制新建一个 artifact
 art edit <ID> --old 原文 --new 新文     局部修改

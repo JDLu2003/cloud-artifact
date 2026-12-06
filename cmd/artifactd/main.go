@@ -68,6 +68,8 @@ func main() {
 		err = cmdPrompt(args[1:])
 	case "check":
 		err = cmdCheck(args[1:])
+	case "rules":
+		err = cmdRules()
 	case "gc":
 		err = cmdGC()
 	case "backup":
@@ -104,6 +106,7 @@ func usage() {
   key revoke <ID>
   prompt <用户名>                    签发新 Key 并打印给 agent 的接入提示词
   check <文件或目录>                 本地运行发布前检查
+  rules                              列出当前生效的检查规则（含 ARTIFACT_LINT_RULES 的覆盖）
   gc                                 清理无引用文件和过期回收站
   migrate-blobs [--purge-legacy]     把旧版 blobs/ 布局迁到 <artifact_id>/v<版本>/<路径>（可重复执行）
   content-key                        输出内容令牌的签名密钥（配置 Cloudflare Worker 用，不能用来登录）
@@ -156,7 +159,11 @@ func open() (*app, error) {
 	}
 	bl.SetLocator(st.BlobLocation)
 	a.blobs = bl
-	a.svc = &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, LibExists: httpapi.LibExists(libFS), SharedBlobs: a.r2 != nil}
+	pol, err := lint.Load(cfg.LintRulesDir)
+	if err != nil {
+		return nil, fmt.Errorf("读取检查规则失败：%w", err)
+	}
+	a.svc = &artifact.Service{Store: st, Blobs: bl, Cfg: cfg, LibExists: httpapi.LibExists(libFS), Lint: pol, SharedBlobs: a.r2 != nil}
 	return a, nil
 }
 
@@ -579,9 +586,50 @@ func cmdPrompt(args []string) error {
 	return nil
 }
 
+// localPolicy 读取本机配置的检查规则，供不连数据库的子命令使用。
+func localPolicy() (*lint.Policy, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	return lint.Load(cfg.LintRulesDir)
+}
+
+func cmdRules() error {
+	pol, err := localPolicy()
+	if err != nil {
+		return err
+	}
+	for _, r := range pol.Rules() {
+		state := r.Level
+		if !r.On {
+			state = "off"
+		}
+		fmt.Printf("%-20s %-5s %s\n", r.ID, state, r.Message)
+		if len(r.Words) > 0 {
+			fmt.Printf("    词表：%s\n", strings.Join(r.Words, "、"))
+		}
+		for _, p := range r.Patterns {
+			if p.Name != "" {
+				fmt.Printf("    %s：%s\n", p.Name, p.Regex)
+			} else {
+				fmt.Printf("    %s\n", p.Regex)
+			}
+		}
+		if !strings.HasPrefix(r.Source, "rules/") {
+			fmt.Printf("    来自 %s\n", r.Source)
+		}
+	}
+	return nil
+}
+
 func cmdCheck(args []string) error {
 	if len(args) < 1 {
 		return errors.New("用法：artifactd check <文件或目录>")
+	}
+	pol, err := localPolicy()
+	if err != nil {
+		return err
 	}
 	root := args[0]
 	st, err := os.Stat(root)
@@ -624,7 +672,7 @@ func cmdCheck(args []string) error {
 		all[entry] = true
 	}
 	libFS, _ := fs.Sub(assets.FS, "web/lib")
-	ws := lint.Check(lint.Input{Files: files, AllPaths: all, Entry: entry, Allowlist: store.DefaultSettings().CDNAllowlist, LibExists: httpapi.LibExists(libFS)})
+	ws := pol.Check(lint.Input{Files: files, AllPaths: all, Entry: entry, Allowlist: store.DefaultSettings().CDNAllowlist, LibExists: httpapi.LibExists(libFS)})
 	if len(ws) == 0 {
 		fmt.Println("没有发现问题。")
 		return nil

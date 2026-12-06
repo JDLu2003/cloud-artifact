@@ -1,0 +1,91 @@
+# 页面结构和连接。检测逻辑在代码里（kind: builtin），这里只定级别和提示；可以改级别、改提示或关闭，不能新增。
+rules:
+  - id: missing-title
+    kind: builtin
+    level: warn
+    message: 页面没有 <title>。标题会显示在浏览器标签和列表里，写一个 2–12 字的名称。
+
+  - id: missing-viewport
+    kind: builtin
+    level: warn
+    message: 页面自带 <html> 骨架但缺少 <meta name="viewport" content="width=device-width, initial-scale=1">，手机上会缩成一团。
+
+  - id: insecure-script
+    kind: builtin
+    level: error
+    message: 外链脚本用了 http://，请改为 https:// 或使用 /_lib 内置库。
+
+  - id: blocked-script
+    kind: builtin
+    level: error
+    message: 脚本来源不在白名单内，会被浏览器拦截。改用 /_lib 内置库或白名单 CDN。
+
+  - id: blocked-style
+    kind: builtin
+    level: error
+    message: 外链样式表来源不在白名单内，会被拦截。把 CSS 写进页面或放进包里。
+
+  - id: missing-file
+    kind: builtin
+    level: error
+    message: 引用了包里不存在的文件。把文件一起发布，或修正相对路径。
+
+  - id: bad-root-path
+    kind: builtin
+    level: error
+    message: 以 / 开头的路径指向服务根目录，不是你的包。包内文件请用相对路径；内置库请核对 /_lib 下的实际路径。
+
+  - id: img-alt
+    kind: builtin
+    level: warn
+    message: 图片缺少说明文字。HTML 写 alt，说清图片表达了什么，纯装饰图写 alt=""；Markdown 写成 ![说明](路径)。
+
+  - id: template-sample
+    kind: builtin
+    level: error
+    message: 页面还带着模板的 TEMPLATE-SAMPLE 标记。确认示例内容（标题、数字、图表数据、示意图）都换成了真实内容，然后删掉这行注释。
+
+  - id: placeholder
+    kind: builtin
+    level: error
+    message: 页面里有 lorem ipsum 占位文字，换成真实内容。
+
+  - id: viewport-height
+    kind: builtin
+    level: info
+    message: 用了 100vh 高度。首屏通常应按内容定高；全屏应用请用 html,body{height:100%}。
+
+  - id: no-dark-mode
+    kind: builtin
+    level: info
+    message: 没有暗色主题。用颜色 token + prefers-color-scheme 提供暗色，或明确只做单一主题并写死背景色。
+
+  - id: storage-unguarded
+    kind: builtin
+    level: warn
+    message: 页面在沙箱中运行，访问 localStorage 会抛异常。读写都要包在 try/catch 里，并保证没有存储时页面照常显示。
+
+  - id: large-inline-data
+    kind: builtin
+    level: warn
+    message: 页面内嵌了超过 1MB 的 base64 数据。把图片作为单独文件放进包里，用相对路径引用。
+
+  - id: bad-declaration
+    kind: builtin
+    level: error
+    message: '{detail}'
+
+  - id: art-missing-lib
+    kind: builtin
+    level: error
+    message: 页面用了 art- 组件或 art.connect，但没有加载 <script src="/_lib/art.js"></script>。
+
+  - id: missing-declaration
+    kind: builtin
+    level: error
+    message: 页面用到了连接 {detail}，但版本里没有 artifact.json。例如 {example}
+
+  - id: unknown-connection
+    kind: builtin
+    level: error
+    message: 页面引用了声明里没有的连接。在 artifact.json 的 connections 里加上，或改成已声明的名字。

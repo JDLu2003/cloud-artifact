@@ -266,6 +266,28 @@ def cmd_check(a):
     print_warnings(res.get("warnings", []))
 
 
+def cmd_rules(a):
+    rules = call("GET", "/api/v1/check/rules").get("rules", [])
+    if a.id:
+        rules = [r for r in rules if r["id"] == a.id]
+        if not rules:
+            die("没有名为 %s 的规则。" % a.id)
+    for r in rules:
+        state = r["level"] if r.get("enabled", True) else "off"
+        print("%-20s %-5s %s" % (r["id"], state, r["message"]))
+        if not a.id:
+            continue
+        if r.get("words"):
+            print("    词表：" + "、".join(r["words"]))
+        for p in r.get("patterns") or []:
+            print("    %s%s" % (p["name"] + "：" if p.get("name") else "", p["regex"]))
+        ex = r.get("examples") or {}
+        for s in ex.get("hit") or []:
+            print("    会命中：" + s.replace("\n", " / "))
+        for s in ex.get("pass") or []:
+            print("    不会命中：" + s.replace("\n", " / "))
+
+
 def cmd_publish(a):
     server, _ = config()
     files, is_dir = collect(a.path)
@@ -669,6 +691,10 @@ def main():
     s.add_argument("path")
     s.add_argument("--entry")
     s.set_defaults(fn=cmd_check)
+
+    s = sub.add_parser("rules", help="列出检查规则；给出规则名时显示词表、正则和例句")
+    s.add_argument("id", nargs="?")
+    s.set_defaults(fn=cmd_rules)
 
     s = sub.add_parser("publish", help="发布目录或单个文件")
     s.add_argument("path")

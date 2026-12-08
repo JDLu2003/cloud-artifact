@@ -1,0 +1,179 @@
+//! 运营方：首次启动、命令行、技能分发、内置库、清理和备份。
+
+use acceptance::*;
+use serde_json::json;
+use std::process::Command;
+
+fn stdout(o: &std::process::Output) -> String {
+    assert!(o.status.success(), "命令失败：{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn find_key(text: &str) -> String {
+    let i = text.find("art_").expect("输出里没有 Key");
+    text[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
+}
+
+#[test]
+fn first_boot_creates_the_admin_once_and_prints_a_working_prompt() {
+    let mut s = Server::start_with(&[("ARTIFACT_ADMIN_PASSWORD", "")]);
+    let log = s.log();
+    assert!(log.contains(&format!("{}/admin/", s.url)), "{log}");
+    let pw_line = log.lines().find(|l| l.starts_with("密码：")).expect("随机密码");
+    let pw = pw_line.trim_start_matches("密码：").trim();
+    s.login(ADMIN, pw);
+
+    let key = find_key(&log);
+    assert!(log.contains(&s.url), "提示词里带服务地址");
+    let agent = s.client(Auth::Bearer(key));
+    assert_eq!(agent.get("/api/v1/me").status, 200, "提示词里的 Key 可以直接用");
+
+    s.restart();
+    assert!(!s.log().contains("首次启动"), "只显示一次");
+}
+
+#[test]
+fn command_line_manages_users_and_keys() {
+    let s = Server::start();
+    let out = stdout(&s.cli(&["user", "add", "jack", "--password", "jack-password-1"]));
+    assert!(out.contains("jack"));
+    s.login("jack", "jack-password-1");
+
+    let key = stdout(&s.cli(&["key", "issue", "jack", "--name", "laptop"])).trim().to_string();
+    assert!(key.starts_with("art_"));
+    let agent = s.client(Auth::Bearer(key));
+    assert_eq!(agent.get("/api/v1/me").json()["user"]["name"], "jack");
+
+    let list = stdout(&s.cli(&["key", "list", "jack"]));
+    assert!(list.contains("laptop"));
+    let id = s.admin().get("/api/admin/keys").json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["name"] == "laptop")
+        .unwrap()["id"]
+        .to_string();
+    stdout(&s.cli(&["key", "revoke", &id]));
+    assert_eq!(agent.get("/api/v1/me").status, 401);
+
+    let out = stdout(&s.cli(&["user", "passwd", "jack", "--password", "jack-password-2"]));
+    assert!(out.contains("jack"));
+    s.login("jack", "jack-password-2");
+
+    let users = stdout(&s.cli(&["user", "list"]));
+    assert!(users.contains("jack") && users.contains(ADMIN));
+
+    let prompt = stdout(&s.cli(&["prompt", "jack"]));
+    assert!(prompt.contains(&s.url));
+    let agent = s.client(Auth::Bearer(find_key(&prompt)));
+    assert_eq!(agent.get("/api/v1/me").status, 200);
+}
+
+#[test]
+fn command_line_checks_pages_and_lists_rules() {
+    let s = Server::start();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<p>随着人工智能技术的飞速发展，我们需要全方位地思考这件事情的意义。</p>").unwrap();
+    let out = stdout(&s.cli(&["check", dir.path().to_str().unwrap()]));
+    assert!(out.contains("missing-title") && out.contains("zh-grand-opener"), "{out}");
+    let rules = stdout(&s.cli(&["rules"]));
+    assert!(rules.contains("zh-buzzword") && rules.contains("赋能"));
+}
+
+#[test]
+fn lint_rules_can_be_overridden_by_the_operator() {
+    let rules = tempfile::tempdir().unwrap();
+    std::fs::write(
+        rules.path().join("site.yaml"),
+        "rules:\n  - id: zh-buzzword\n    add_words: [生态位]\n  - id: missing-title\n    enabled: false\n",
+    )
+    .unwrap();
+    let s = Server::start_with(&[("ARTIFACT_LINT_RULES", rules.path().to_str().unwrap())]);
+    let r = s.agent().post("/api/v1/check", json!({"files": {"index.html": "<p>我们要找准自己的生态位，这句话足够长，用来触发中文的检查规则。</p>"}}));
+    let ws = r.json()["warnings"].clone();
+    let ids: Vec<&str> = ws.as_array().unwrap().iter().map(|w| w["rule"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"zh-buzzword") && !ids.contains(&"missing-title"), "{ids:?}");
+
+    std::fs::write(rules.path().join("site.yaml"), "rules:\n  - id: zh-buzzword\n    levle: warn\n").unwrap();
+    let mut bad = Server::on(tempfile::tempdir().unwrap().keep(), binary(), &[("ARTIFACT_LINT_RULES", rules.path().to_str().unwrap())]);
+    let out = bad.cli(&["rules"]);
+    assert!(!out.status.success(), "规则文件写错时拒绝运行");
+    bad.stop();
+}
+
+#[test]
+fn the_skill_is_served_with_this_servers_address() {
+    let s = Server::start();
+    let r = s.anon().get("/skill.tar.gz");
+    assert_eq!(r.status, 200);
+    assert!(r.header("x-skill-version").is_some());
+    let dir = tempfile::tempdir().unwrap();
+    let tgz = dir.path().join("skill.tar.gz");
+    std::fs::write(&tgz, &r.body).unwrap();
+    let ok = Command::new("tar").arg("-xzf").arg(&tgz).arg("-C").arg(dir.path()).status().unwrap();
+    assert!(ok.success());
+    assert!(dir.path().join("artifact/SKILL.md").exists());
+    let api = std::fs::read_to_string(dir.path().join("artifact/references/api.md")).unwrap();
+    assert!(api.contains(&s.url) && !api.contains("{{SERVER_URL}}"));
+
+    let v = s.anon().get("/skill/version").json();
+    assert!(v["files"].as_array().unwrap().iter().any(|f| f == "SKILL.md"));
+    let f = s.anon().get("/skill/references/api.md").text();
+    assert!(f.contains(&s.url));
+}
+
+#[test]
+fn built_in_libraries_and_health() {
+    let s = Server::start();
+    assert_eq!(s.anon().get("/healthz").text(), "ok");
+    let art = s.anon().get("/_lib/art.js");
+    assert_eq!(art.status, 200);
+    assert!(art.header("content-type").unwrap().contains("javascript"));
+    let libs = s.agent().get("/api/v1/libs").json();
+    let text = libs.to_string();
+    assert!(text.contains("/_lib/"), "{text}");
+    let me = s.agent().get("/api/v1/me").json();
+    assert!(me["cdn_allowlist"].as_array().unwrap().len() >= 1);
+}
+
+#[test]
+fn purged_artifacts_free_their_storage() {
+    let s = Server::start();
+    let agent = s.agent();
+    let id = agent.publish(json!({"files": {"index.html": "<p>x</p>", "big.txt": "y".repeat(50_000)}}))["id"].as_str().unwrap().to_string();
+    let blobs = s.data.join("blobs").join(&id);
+    assert!(blobs.exists(), "文件按 artifact 存放");
+    let admin = s.admin();
+    admin.delete(&format!("/api/admin/artifacts/{id}"));
+    admin.delete(&format!("/api/admin/artifacts/{id}/purge"));
+    let r = admin.post("/api/admin/gc", json!({}));
+    assert_eq!(r.status, 200);
+    assert_eq!(count_files(&blobs), 0, "彻底删除后文件被回收");
+}
+
+#[test]
+fn backup_writes_consistent_database_copies() {
+    let s = Server::start();
+    s.agent().publish_html("<p>x</p>");
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("backup.db");
+    let out = stdout(&s.cli(&["backup", target.to_str().unwrap()]));
+    assert!(out.contains("backup.db"));
+    for f in [target.clone(), dir.path().join("backup-runtime.db")] {
+        let head = std::fs::read(&f).unwrap();
+        assert!(head.starts_with(b"SQLite format 3"), "{} 不是 SQLite 文件", f.display());
+    }
+    assert!(!s.cli(&["backup", target.to_str().unwrap()]).status.success(), "不覆盖已有文件");
+}
+
+#[test]
+fn version_command_reports_a_version() {
+    let s = Server::start();
+    let out = stdout(&s.cli(&["version"]));
+    assert!(!out.trim().is_empty());
+}
+
+fn count_files(dir: &std::path::Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten().map(|e| if e.path().is_dir() { count_files(&e.path()) } else { 1 }).sum()
+}

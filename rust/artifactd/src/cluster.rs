@@ -163,8 +163,8 @@ impl App {
     /// 本机作为集群成员的状态；单机时总是写节点。
     pub fn cluster_status(&self) -> Status {
         match self.sidecar() {
-            Some(s) if self.cluster => s.status(),
-            _ => Status { writer: true, ready: true, runtime_ready: self.sidecar().is_none_or(|s| s.status().runtime_ready), ..Default::default() },
+            Some(s) => s.status(),
+            None => Status { writer: true, ready: true, runtime_ready: true, ..Default::default() },
         }
     }
 

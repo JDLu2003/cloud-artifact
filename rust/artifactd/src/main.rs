@@ -332,8 +332,8 @@ fn serve() -> std::result::Result<(), String> {
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let public = handler(app.clone());
 
-    // 边车：多机时负责复制和转发，配置了 R2 时负责备份
-    if app.cluster || app.cfg.s3.is_some() {
+    // 边车在任何模式下都启动：多机时负责复制和转发，配置了 R2 时负责备份
+    {
         let run = app.cfg.data_dir.join("run");
         std::fs::create_dir_all(&run).map_err(|e| e.to_string())?;
         let sock = run.join("app.sock");

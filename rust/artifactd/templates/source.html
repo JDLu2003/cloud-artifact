@@ -1,0 +1,23 @@
+{% import "common.html" as c %}{{ c.head(a.title ~ " 的源码") }}</head>
+<body>
+<header class="bar">
+  {{ c.mark() }}
+  <div class="bar-title"><h1>{{ a.title }}</h1><span class="bar-meta"><span>源码</span><span class="num">v{{ ver }}</span></span></div>
+  <nav class="bar-actions"><a class="btn" href="/a/{{ a.id }}/history">历史</a><a class="btn outline" href="/a/{{ a.id }}?v={{ ver }}">查看页面</a></nav>
+</header>
+<main class="page">
+  <div class="source">
+    <nav aria-label="文件列表">
+      {% for f in files %}<a href="/a/{{ a.id }}/source?v={{ ver }}&path={{ f.path|urlencode }}"{% if f.path == sel.path %} class="on" aria-current="page"{% endif %}>{{ f.path }}<span class="num">{{ f.size|bytes }}</span></a>{% endfor %}
+    </nav>
+    <section class="code">
+      <header><span class="mono">{{ sel.path }}</span><span>{{ sel.mime }}，{{ sel.size|bytes }}</span><a href="{{ file_url }}" target="_blank" rel="noopener">原始文件</a></header>
+      {% if lines %}
+      <div class="lines"><table><tbody>{% for l in lines %}<tr><td class="ln num">{{ loop.index }}</td><td class="src">{{ l }}</td></tr>{% endfor %}</tbody></table></div>
+      {% elif is_image %}<div class="img"><img src="{{ file_url }}" alt="{{ sel.path }}"></div>
+      {% else %}<div class="empty" style="padding:16px;color:var(--muted)">二进制文件或文件过大，无法在这里显示。</div>{% endif %}
+    </section>
+  </div>
+</main>
+</body>
+</html>

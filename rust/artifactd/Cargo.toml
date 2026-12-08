@@ -1,0 +1,34 @@
+[package]
+name = "artifactd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "time", "sync", "io-util"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+rand = "0.8"
+bcrypt = "0.17"
+ed25519-dalek = "2"
+regex = "1"
+html5gum = "0.7"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+minijinja = { version = "2", features = ["loader", "urlencode"] }
+similar = "2"
+ureq = "3"
+flate2 = "1"
+tar = "0.4"
+percent-encoding = "2"
+include_dir = "0.7"
+serde-saphyr = "0.0"
+time = { version = "0.3", features = ["formatting", "macros"] }
+libc = "0.2"

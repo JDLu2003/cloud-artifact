@@ -8,7 +8,9 @@
 | 服务器内存 < 2 GB | 直接使用 CI 构建的镜像 `ghcr.io/jdlu2003/cloud-artifact:latest`，无需本机编译 |
 | 不用 Docker | `make build` 后直接运行 `bin/artifactd serve`，用 systemd 托管 |
 
-编译纯 Go 的 SQLite（modernc.org/sqlite）峰值内存约 1.5–2 GB。在 1 GB 内存、没有 swap 的机器上编译，可能触发 OOM，连带影响同机的其他服务。
+镜像里有两个程序：Rust 写的服务 `artifactd`，和它启动的 Go 边车 `artifact-cluster`（多机复制、转发和备份）。编译 Rust（含 SQLite 的 C 源码，开启链接期优化）峰值内存约 1 GB，首次编译需要几分钟。在 1 GB 内存、没有 swap 的机器上编译，可能触发 OOM，连带影响同机的其他服务。
+
+小内存服务器也可以在别的机器上运行 `make linux`（需要 Docker buildx），把生成的 `bin/linux_<架构>/` 拷到服务器的项目目录，再把 `ARTIFACT_DOCKERFILE` 设为 `Dockerfile.prebuilt` 构建镜像。
 
 ## 环境变量
 
@@ -29,9 +31,9 @@
 
 ## 资源限制
 
-`docker-compose.yml` 默认限制容器内存 256 MB、CPU 1 核，并设置 `GOMEMLIMIT=200MiB`，让 Go 运行时在接近上限前主动回收内存。日志按 10 MB 轮转，最多 3 个文件。
+`docker-compose.yml` 默认限制容器内存 256 MB、CPU 1 核，并给 Go 边车设置 `GOMEMLIMIT=200MiB`，让它在接近上限前主动回收内存。日志按 10 MB 轮转，最多 3 个文件。
 
-服务本身常驻内存十几 MB。主要的增长来自同时处理的大文件上传，单个请求体上限由 `ARTIFACT_MAX_BODY_MB` 控制。
+服务和边车合计常驻内存十几 MB。主要的增长来自同时处理的大文件上传，单个请求体上限由 `ARTIFACT_MAX_BODY_MB` 控制。
 
 ## 加上 HTTPS
 

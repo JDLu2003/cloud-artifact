@@ -7,7 +7,7 @@
 - 每次修改都生成一个新版本，可以对比任意两个版本的源码和渲染效果，也可以回滚，历史不会被改写。
 - 多用户，按密钥鉴权。管理员签发和吊销密钥，为每个用户设置存储、数量和请求频率的限额。
 - 管理后台可以查看系统状态与资源占用，检索和浏览所有 artifact，管理用户、密钥和设置，查看审计日志。
-- 体积小。单个 Go 程序，数据存在 SQLite 和本地文件里，常驻内存十几 MB，镜像约 30 MB。
+- 体积小。服务用 Rust 编写，多机复制由一个 Go 边车负责；数据存在 SQLite 和本地文件里，常驻内存十几 MB，镜像约 40 MB。
 
 ![整体结构](docs/architecture.svg)
 
@@ -160,7 +160,7 @@ agent 平时只读 `SKILL.md`（约 100 行）。需要共享数据或交给 age
 | Artifact | 全文检索（标题、描述、正文，支持中文），按所有者、可见性、类型筛选；查看预览、版本、文件；修改信息、转移所有者、回滚、删除 |
 | 密钥 | 签发（同时生成接入提示词）、吊销、查看最后使用时间和来源 IP |
 | 用户 | 新建、停用、单独调整限额、重置密码、删除 |
-| 设置 | 默认限额、默认可见性、版本保留数、回收站保留天数、外部资源白名单 |
+| 设置 | 默认限额、默认可见性、版本保留数、回收站与审计日志的保留期、共享数据的容量与写入频率、登录限速与各类有效期、外部资源白名单 |
 | 审计日志 | 谁在什么时候对什么做了什么，可按操作和用户筛选 |
 | 回收站 | 恢复或彻底删除；清理无引用文件 |
 
@@ -210,8 +210,10 @@ tar czf artifact-backup.tgz data/backup.db data/blobs && rm data/backup.db
 ```bash
 make test        # 单元测试和接口测试
 make build       # 本机构建
-make linux       # 交叉编译 linux/amd64 与 linux/arm64
+make linux       # 用 Docker 编译 linux/amd64 与 linux/arm64，输出到 bin/linux_<架构>/
 make check       # gofmt + vet + test -race，以及 Worker 和页面运行库的测试（CI 运行同一条命令）
+make rust        # 编译 Rust 服务和 Go 边车到 rust/target/release/
+make rust-test   # 用验收测试检验 Rust 版
 ```
 
 目录结构：

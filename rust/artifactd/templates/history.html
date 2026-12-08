@@ -1,0 +1,39 @@
+{% import "common.html" as c %}{{ c.head(a.title ~ " 的历史版本") }}<meta name="csrf" content="{{ csrf }}"></head>
+<body>
+<header class="bar">
+  {{ c.mark() }}
+  <div class="bar-title"><h1>{{ a.title }}</h1><span class="bar-meta"><span>历史版本</span></span></div>
+  <nav class="bar-actions"><a class="btn outline" href="/a/{{ a.id }}">查看当前版本</a>{{ c.userlink(user) }}</nav>
+</header>
+<main class="page">
+  <h2>历史版本</h2>
+  <p class="lead">每次发布、局部编辑或恢复都会生成一个新版本，旧版本不会被改写。恢复某个版本时，会以它的内容生成一个新版本。</p>
+  <div class="scroll-x">
+  <table class="list">
+    <thead><tr><th>版本</th><th>时间</th><th>说明</th><th>方式</th><th>作者</th><th class="num">文件</th><th class="num">大小</th><th>检查</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for v in versions %}
+    <tr{% if v.number == a.current_version %} class="current"{% endif %}>
+      <td class="num"><a href="/a/{{ a.id }}?v={{ v.number }}">v{{ v.number }}</a>{% if v.number == a.current_version %} <span class="pill">当前</span>{% endif %}</td>
+      <td class="num" style="white-space:nowrap">{{ v.created_at|time }}</td>
+      <td>{% if v.message %}{{ v.message }}{% else %}<span style="color:var(--faint)">未填写</span>{% endif %}</td>
+      <td style="white-space:nowrap">{{ v.source|source_label }}</td>
+      <td>{{ v.author_name }}</td>
+      <td class="num">{{ v.file_count }}</td>
+      <td class="num" style="white-space:nowrap">{{ v.total_size|bytes }}</td>
+      <td>{% if v.warnings > 0 %}<span class="pill warn">{{ v.warnings }} 个错误</span>{% else %}<span style="color:var(--faint)">通过</span>{% endif %}</td>
+      <td style="white-space:nowrap">
+        {% if v.number > 1 %}<a class="btn" href="/a/{{ a.id }}/diff?from={{ v.number - 1 }}&to={{ v.number }}">与上一版对比</a>{% endif %}
+        <a class="btn" href="/a/{{ a.id }}/source?v={{ v.number }}">源码</a>
+        {% if v.number != a.current_version %}<button class="btn outline" type="button" data-restore="{{ v.number }}" data-id="{{ a.id }}">恢复为新版本</button>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p id="restore-status" role="status" style="color:var(--muted);font-size:13px"></p>
+</main>
+<script src="/_viewer/viewer.js"></script>
+</body>
+</html>

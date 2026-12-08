@@ -1,0 +1,10 @@
+{% import "common.html" as c %}{{ c.head(title) }}</head>
+<body>
+<header class="bar">{{ c.mark() }}<div class="bar-title"><h1>Artifact</h1></div></header>
+<main class="page narrow msg">
+  <h2>{{ heading }}</h2>
+  <p class="lead">{{ body }}</p>
+  <p><a class="btn outline" href="{{ link }}">{{ link_text }}</a></p>
+</main>
+</body>
+</html>

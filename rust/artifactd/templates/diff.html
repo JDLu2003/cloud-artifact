@@ -1,0 +1,58 @@
+{% import "common.html" as c %}{{ c.head(a.title ~ " 的版本对比") }}</head>
+<body>
+<header class="bar">
+  {{ c.mark() }}
+  <div class="bar-title"><h1>{{ a.title }}</h1><span class="bar-meta"><span>版本对比</span></span></div>
+  <nav class="bar-actions"><a class="btn" href="/a/{{ a.id }}/history">历史</a><a class="btn outline" href="/a/{{ a.id }}">查看当前版本</a></nav>
+</header>
+<main class="page">
+  <div class="diff-head">
+    <form method="get" action="/a/{{ a.id }}/diff">
+      <label for="from">从</label>
+      <select class="btn" id="from" name="from">{% for x in versions %}<option value="{{ x.number }}"{% if x.number == from %} selected{% endif %}>v{{ x.number }}</option>{% endfor %}</select>
+      <label for="to">到</label>
+      <select class="btn" id="to" name="to">{% for x in versions %}<option value="{{ x.number }}"{% if x.number == to %} selected{% endif %}>v{{ x.number }}</option>{% endfor %}</select>
+      {% if mode == "render" %}<input type="hidden" name="mode" value="render">{% endif %}
+      <button class="btn outline" type="submit">对比</button>
+    </form>
+    {% if d %}
+    <span class="tabs"><a href="/a/{{ a.id }}/diff?from={{ from }}&to={{ to }}"{% if mode != "render" %} class="on"{% endif %}>源码对比</a><a href="/a/{{ a.id }}/diff?from={{ from }}&to={{ to }}&mode=render"{% if mode == "render" %} class="on"{% endif %}>页面并排</a></span>
+    <span class="num">{{ d.changed_files }} 个文件有变化，<span class="stat-add">+{{ d.added }}</span> <span class="stat-del">−{{ d.removed }}</span> 行</span>
+    {% endif %}
+  </div>
+  {% if empty %}<p class="lead">{{ empty }}</p>{% endif %}
+  {% if d %}
+    {% if mode == "render" %}
+    <div class="render-pair">
+      <figure><figcaption>v{{ from }}</figcaption><iframe src="{{ from_src }}" title="v{{ from }}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer"></iframe></figure>
+      <figure><figcaption>v{{ to }}</figcaption><iframe src="{{ to_src }}" title="v{{ to }}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer"></iframe></figure>
+    </div>
+    {% else %}
+    {% for f in d.files if f.status != "unchanged" %}
+    <section class="file-block">
+      <header>
+        <span class="path">{{ f.path }}</span>
+        <span class="pill{% if f.status == "removed" %} warn{% endif %}">{% if f.status == "added" %}新增{% elif f.status == "removed" %}删除{% else %}修改{% endif %}</span>
+        {% if not f.binary %}<span class="num"><span class="stat-add">+{{ f.added }}</span> <span class="stat-del">−{{ f.removed }}</span></span>{% endif %}
+        <span class="num" style="color:var(--muted)">{{ f.old_size|bytes }} → {{ f.new_size|bytes }}</span>
+      </header>
+      {% if f.binary %}<div class="empty">二进制文件，不逐行对比。</div>
+      {% elif f.too_big %}<div class="empty">文件过大，不逐行对比。</div>
+      {% else %}
+      <div class="scroll-x"><table class="diff">
+        <colgroup><col style="width:3.6em"><col><col style="width:3.6em"><col></colgroup>
+        {% for r in f.rows %}
+        {% if r.kind == "skip" %}<tr class="skip"><td colspan="4">省略 {{ r.skip }} 行未改动的内容</td></tr>
+        {% elif r.inline %}<tr class="chg inline"><td class="ln">{{ r.ln }}</td><td class="l has">{% for s in r.inline[0] %}{% if s.changed %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</td><td class="ln">{{ r.rn }}</td><td class="r has">{% for s in r.inline[1] %}{% if s.changed %}<mark>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</td></tr>
+        {% else %}<tr class="{{ r.kind }}"><td class="ln">{{ r.ln or "" }}</td><td class="l{% if r.ln %} has{% endif %}">{{ r.l }}</td><td class="ln">{{ r.rn or "" }}</td><td class="r{% if r.rn %} has{% endif %}">{{ r.r }}</td></tr>{% endif %}
+        {% endfor %}
+      </table></div>
+      {% endif %}
+    </section>
+    {% endfor %}
+    {% if d.changed_files == 0 %}<p class="lead">两个版本的文件内容完全相同。</p>{% endif %}
+    {% endif %}
+  {% endif %}
+</main>
+</body>
+</html>

@@ -1,3 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["acceptance"]
+members = ["acceptance", "artifactd"]
+
+[profile.release]
+lto = "thin"
+strip = true

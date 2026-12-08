@@ -5,6 +5,7 @@ mod accounts;
 mod api;
 mod artifacts;
 mod blobs;
+mod cluster;
 mod config;
 mod connections;
 mod db;
@@ -28,7 +29,7 @@ use error::{Error, Result};
 use http::{Req, Resp};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -51,7 +52,7 @@ pub struct App {
     pub db: db::Db,
     pub data: db::Local,
     pub blobs: blobs::Blobs,
-    pub signer: tokens::Signer,
+    signer: OnceLock<tokens::Signer>,
     pub limiter: tokens::Limiter,
     pub lint: lint::Policy,
     pub skill: skill::Pack,
@@ -63,6 +64,11 @@ pub struct App {
     pub gc_lock: RwLock<()>,
     pub decls: Mutex<HashMap<String, Arc<decl::Decl>>>,
     pub me: Weak<App>,
+    /// 设置了 CLUSTER_SEED：多机部署。
+    pub cluster: bool,
+    sidecar: OnceLock<Arc<cluster::Sidecar>>,
+    /// 无引用的文件至少存在这么久才清理（多机时其他机器推来的文件可能先于记录到达）。
+    pub gc_min_age: Duration,
     stop: AtomicBool,
 }
 
@@ -75,19 +81,12 @@ impl App {
             None => blobs::Backend::Local(cfg.data_dir.join("blobs")),
         };
         let lint = lint::Policy::load(&cfg.lint_rules_dir).map_err(|e| format!("读取检查规则失败：{e}"))?;
-        let secret = match cfg.secret.as_str() {
-            "" => match db.kv("secret").map_err(|e| e.to_string())? {
-                Some(s) => s,
-                None => {
-                    let s = tokens::random_string(48);
-                    db.set_kv("secret", &s).map_err(|e| e.to_string())?;
-                    s
-                }
-            },
-            s => s.to_string(),
-        };
+        let cluster = cluster::enabled();
         Ok(Arc::new_cyclic(|me| App {
-            signer: tokens::Signer::new(&secret),
+            signer: OnceLock::new(),
+            cluster,
+            sidecar: OnceLock::new(),
+            gc_min_age: if cluster { Duration::from_secs(3600) } else { Duration::ZERO },
             blobs: blobs::Blobs::new(backend),
             limiter: Default::default(),
             skill: skill::Pack::new(),
@@ -106,18 +105,24 @@ impl App {
         }))
     }
 
+    /// 取得主密钥之后才能签发和校验令牌。
+    fn init_secret(&self) -> std::result::Result<(), String> {
+        let s = cluster::secret(self)?;
+        let _ = self.signer.set(tokens::Signer::new(&s));
+        Ok(())
+    }
+
+    pub fn signer(&self) -> &tokens::Signer {
+        self.signer.get().expect("主密钥尚未初始化")
+    }
+
     /// 本机是否负责写入（单机时总是）。
     pub fn is_writer(&self) -> bool {
-        true
+        self.cluster_status().writer
     }
 
     pub fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
-    }
-
-    /// 把刚写入的文件同步到其他机器（单机或对象存储时无事可做）。
-    pub fn replicate(&self, _keys: &[String]) -> Result<()> {
-        Ok(())
     }
 }
 
@@ -234,7 +239,15 @@ fn no_api(req: &Req) -> Error {
 fn handler(app: Arc<App>) -> http::Handler {
     Arc::new(move |req: Req| {
         let start = Instant::now();
-        let resp = route(&app, &req).unwrap_or_else(Resp::from);
+        let st = app.cluster_status();
+        let resp = if cluster::writer_only(&req) && !st.writer && !req.forwarded {
+            let ip = app.client_ip(&req);
+            app.sidecar().unwrap().proxy(&format!("/forward{}", req.path), &req, &ip)
+        } else if cluster::runtime_path(&req.path) && !st.runtime_ready {
+            Resp::from(Error::new(503, "data_restoring", "正在恢复运行数据，请几秒后重试")).header("Retry-After", "3")
+        } else {
+            route(&app, &req).unwrap_or_else(Resp::from)
+        };
         let p = &req.path;
         let long = p.ends_with("/stream") || p.ends_with("/events") || p == "/api/v1/inbox";
         if !p.starts_with("/_lib/") && p != "/healthz" {
@@ -311,23 +324,58 @@ fn housekeeping(app: Arc<App>) {
     }
 }
 
+/// 启动顺序：打开数据库和边车回调的 socket → 启动边车并等数据同步到最新 → 主密钥、首次启动 → 开放对外端口。
 fn serve() -> std::result::Result<(), String> {
     let cfg = config::Config::load()?;
     let app = App::open(cfg)?;
-    bootstrap(&app).map_err(|e| e.to_string())?;
-    app.edge_settings_changed();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().max_blocking_threads(1024).build().map_err(|e| e.to_string())?;
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let public = handler(app.clone());
+
+    // 边车：多机时负责复制和转发，配置了 R2 时负责备份
+    if app.cluster || app.cfg.s3.is_some() {
+        let run = app.cfg.data_dir.join("run");
+        std::fs::create_dir_all(&run).map_err(|e| e.to_string())?;
+        let sock = run.join("app.sock");
+        let internal: http::Handler = {
+            let (app, public) = (app.clone(), public.clone());
+            Arc::new(move |req| cluster::internal(&app, req, &public))
+        };
+        let listen = sock.clone();
+        let stop = stop_rx.clone();
+        rt.spawn(async move { http::serve_unix(&listen, internal, usize::MAX, stop).await });
+        let s = cluster::Sidecar::start(&app, &sock, rt.handle().clone())?;
+        app.attach(s.clone());
+        cluster::wait_ready(&s)?;
+        std::thread::spawn({
+            let app = app.clone();
+            move || loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if let Err(e) = s.refresh() {
+                    if !app.stopping() {
+                        eprintln!("{e}，服务退出");
+                        std::process::exit(1);
+                    }
+                    return;
+                }
+            }
+        });
+    }
+    app.init_secret()?;
+    if app.is_writer() {
+        bootstrap(&app).map_err(|e| e.to_string())?;
+        app.edge_settings_changed();
+    }
     std::thread::spawn({
         let app = app.clone();
         move || housekeeping(app)
     });
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().max_blocking_threads(1024).build().map_err(|e| e.to_string())?;
+
     let addr = app.cfg.listen_addr();
     let max_body = (app.cfg.max_body_mb << 20) as usize;
     rt.block_on(async {
-        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let h = handler(app.clone());
         let listen = addr.clone();
-        let server = tokio::spawn(async move { http::serve_tcp(&listen, h, max_body, stop_rx).await });
+        let server = tokio::spawn(async move { http::serve_tcp(&listen, public, max_body, stop_rx).await });
         println!("Artifact 服务已启动 addr={} public_url={} data={} version={VERSION}", app.cfg.addr, app.cfg.public_url, app.cfg.data_dir.display());
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|e| e.to_string())?;
         tokio::select! {
@@ -337,12 +385,16 @@ fn serve() -> std::result::Result<(), String> {
         }
         println!("正在停止服务…");
         app.stop.store(true, Ordering::SeqCst);
-        let _ = stop_tx.send(true);
         app.hub.changed();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        app.db.flush_pending();
-        Ok(())
-    })
+        let _ = stop_tx.send(true);
+        Ok::<_, String>(())
+    })?;
+    // 停机：提交累积的小写入，做最后一次运行数据备份，然后边车随标准输入关闭而退出
+    app.db.flush_pending();
+    if let Some(s) = app.sidecar() {
+        let _ = s.call("POST", "/backup/final", bytes::Bytes::new());
+    }
+    Ok(())
 }
 
 // ---------- 命令行 ----------
@@ -379,7 +431,17 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 type CliResult = std::result::Result<(), String>;
 
 fn cli_app() -> std::result::Result<Arc<App>, String> {
-    App::open(config::Config::load()?)
+    let app = App::open(config::Config::load()?)?;
+    app.init_secret()?;
+    Ok(app)
+}
+
+/// 会修改控制库的命令：多机时写入不会同步到其他机器，只能在管理后台操作。
+fn cli_writer() -> std::result::Result<Arc<App>, String> {
+    if cluster::enabled() {
+        return Err("集群模式下请在管理后台操作（命令行写入不会同步到其他机器）".into());
+    }
+    cli_app()
 }
 
 fn user_named(app: &App, name: &str) -> std::result::Result<model::User, String> {
@@ -496,7 +558,7 @@ fn cmd_backup(target: &str) -> CliResult {
 }
 
 fn cmd_user(args: &[String]) -> CliResult {
-    let app = cli_app()?;
+    let app = cli_writer()?;
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let err = |e: Error| e.to_string();
     match a(0) {
@@ -538,7 +600,7 @@ fn cmd_user(args: &[String]) -> CliResult {
 }
 
 fn cmd_key(args: &[String]) -> CliResult {
-    let app = cli_app()?;
+    let app = cli_writer()?;
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let err = |e: Error| e.to_string();
     match a(0) {
@@ -574,7 +636,7 @@ fn cmd_prompt(name: &str) -> CliResult {
     if name.is_empty() {
         return Err("用法：artifactd prompt <用户名>".into());
     }
-    let app = cli_app()?;
+    let app = cli_writer()?;
     let u = user_named(&app, name)?;
     let (key, k) = app.issue_key(u.id, "agent", 0).map_err(|e| e.to_string())?;
     app.audit(&cli_actor(), "key.issue", &u.name, &k.prefix);
@@ -593,9 +655,9 @@ fn run(args: &[String]) -> CliResult {
         "check" => cmd_check(arg(1)),
         "rules" => cmd_rules(),
         "backup" => cmd_backup(arg(1)),
-        "content-key" => Ok(println!("{}", cli_app()?.signer.content_key())),
+        "content-key" => Ok(println!("{}", cli_app()?.signer().content_key())),
         "gc" => {
-            let (n, freed) = cli_app()?.gc(true).map_err(|e| e.to_string())?;
+            let (n, freed) = cli_writer()?.gc(true).map_err(|e| e.to_string())?;
             Ok(println!("删除 {n} 个无引用文件，释放 {}", files::format_bytes(freed)))
         }
         "backfill-render" => {

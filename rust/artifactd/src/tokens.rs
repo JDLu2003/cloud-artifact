@@ -2,7 +2,7 @@
 //! 全部与 Go 版逐字节兼容。
 
 use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64URL};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use hmac::{Hmac, Mac};
 use rand::Rng;
 use sha2::{Digest, Sha256};
@@ -43,14 +43,6 @@ pub fn looks_like_key(s: &str) -> bool {
 pub fn new_session_token() -> String {
     let b: [u8; 32] = rand::rngs::OsRng.r#gen();
     B64URL.encode(b)
-}
-
-pub fn b64(data: &[u8]) -> String {
-    STANDARD.encode(data)
-}
-
-pub fn unb64(s: &str) -> Option<Vec<u8>> {
-    STANDARD.decode(s).ok()
 }
 
 // ---------- 密码 ----------

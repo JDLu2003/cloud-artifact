@@ -1,7 +1,7 @@
 VERSION ?= 0.1.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
-.PHONY: check build run test vet linux docker clean worker-test js-test worker-deploy
+.PHONY: check build run test vet linux docker clean worker-test js-test worker-deploy rust rust-test
 
 # 本地与 CI 运行同一条检查命令
 check:
@@ -38,6 +38,15 @@ worker-deploy:
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/artifactd ./cmd/artifactd
+
+# Rust 版服务端和它的集群边车，放在同一目录（artifactd 在自己旁边找 artifact-cluster）
+rust:
+	cd rust && cargo build --release -p artifactd
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o rust/target/release/artifact-cluster ./cmd/artifact-cluster
+
+# 用验收测试检验 Rust 版（集群用例里的“旧版本”是 bin/artifactd，需先 make build）
+rust-test: rust build
+	cd rust && ARTIFACTD_BIN=$$PWD/target/release/artifactd cargo test -p acceptance
 
 run: build
 	ARTIFACT_DATA_DIR=./data ./bin/artifactd serve

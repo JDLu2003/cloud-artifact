@@ -689,7 +689,8 @@ impl<'a> Prose<'a> {
 
     fn eval(&self, r: &Rule, file: &str) -> Vec<Warning> {
         let c = &r.compiled;
-        let (mut count, mut total, mut ex) = (0usize, 0usize, vec![]);
+        let count;
+        let (mut total, mut ex) = (0usize, vec![]);
         let mut vars: Vec<(&str, String)> = vec![];
         match r.kind.as_str() {
             "phrases" => {

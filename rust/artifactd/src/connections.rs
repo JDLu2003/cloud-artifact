@@ -78,11 +78,8 @@ impl Record {
 
 #[derive(Default, Clone)]
 pub struct Event {
-    pos: i64,
-    artifact_id: String,
     pub seq: i64,
     pub conn: String,
-    kind: String,
     action: String,
     args: String,
     result: String,
@@ -92,8 +89,8 @@ pub struct Event {
     note: String,
     ts: i64,
 }
-row_struct!(Event { pos, artifact_id, seq, conn, kind, action, args, result, by_id, by_name, via, note, ts });
-const EVENT_SELECT: &str = "SELECT id, artifact_id, seq, conn, kind, action, args, result, by_id, by_name, via, note, ts FROM events";
+row_struct!(Event { seq, conn, action, args, result, by_id, by_name, via, note, ts });
+const EVENT_SELECT: &str = "SELECT seq, conn, action, args, result, by_id, by_name, via, note, ts FROM events";
 
 impl Event {
     fn json(&self) -> Value {
@@ -664,7 +661,7 @@ pub fn stream(app: &App, req: &Req, mut q: Ctx) -> Result<Resp> {
 
 impl App {
     fn invite_url(&self, id: &str, inv: &str) -> String {
-        format!("{}?invite={}", self.view_url(id), escape_query(&self.signer.invite_token(id, inv)))
+        format!("{}?invite={}", self.view_url(id), escape_query(&self.signer().invite_token(id, inv)))
     }
 
     /// 记录参与者的变化（连接名为 "_" 的事件），打开着的页面据此刷新身份。
@@ -790,7 +787,7 @@ pub fn join(app: &App, req: &Req, id: &str) -> Result<Resp> {
     let current = relation(app, &creds, &art)?;
     let reply = |who: &Access, secret: &str| {
         let d = app.decl(&art)?;
-        Ok(Resp::ok(json!({"me": me(d.as_deref(), who), "csrf": app.signer.csrf(secret)})))
+        Ok(Resp::ok(json!({"me": me(d.as_deref(), who), "csrf": app.signer().csrf(secret)})))
     };
     if creds.principal.is_none() && current.guest_token.is_some() && !art.trashed() {
         return reply(&current, current.guest_token.as_deref().unwrap());
@@ -909,6 +906,6 @@ pub fn page_info(app: &App, art: &Artifact, who: &Access, creds: &Creds) -> Resu
         (None, Some(g)) => g.clone(),
         _ => String::new(),
     };
-    let csrf = if secret.is_empty() { String::new() } else { app.signer.csrf(&secret) };
+    let csrf = if secret.is_empty() { String::new() } else { app.signer().csrf(&secret) };
     Ok(json!({"declared": declared, "csrf": csrf, "invite": creds.invite}))
 }

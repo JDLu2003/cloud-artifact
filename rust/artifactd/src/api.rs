@@ -353,7 +353,7 @@ pub fn admin_list(app: &App, req: &Req, p: &Principal) -> Result<Resp> {
 pub fn admin_get(app: &App, p: &Principal, id: &str) -> Result<Resp> {
     let (art, _) = app.load(p, id, Op::Manage)?;
     let n = art.current_version;
-    let preview = app.content_url(id, n, &app.signer.content_token(id, n, 6 * 3600), "");
+    let preview = app.content_url(id, n, &app.signer().content_token(id, n, 6 * 3600), "");
     Ok(Resp::ok(json!({
         "versions": app.versions(id)?, "files": app.version_files(id, n)?, "url": app.view_url(id), "preview": preview, "artifact": art,
     })))

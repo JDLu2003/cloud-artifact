@@ -154,7 +154,7 @@ impl App {
     fn start_session(&self, req: &Req, u: &User, ip: &str, detail: &str) -> Result<Resp> {
         let (tok, c) = self.new_session(req, u.id)?;
         self.audit(&Actor { user_id: Some(u.id), key_id: None, ip: ip.into() }, "login", &u.name, detail);
-        Ok(Resp::ok(json!({"user": u.public(), "csrf": self.signer.csrf(&tok)})).header("Set-Cookie", c))
+        Ok(Resp::ok(json!({"user": u.public(), "csrf": self.signer().csrf(&tok)})).header("Set-Cookie", c))
     }
 
     /// 登录类请求的共同检查：失败次数和请求来源。
@@ -243,7 +243,7 @@ pub fn me(app: &App, req: &Req) -> Result<Resp> {
     let Channel::Session(tok) = &p.channel else { unreachable!() };
     let u = &p.user;
     Ok(Resp::ok(json!({
-        "user": u.public(), "csrf": app.signer.csrf(tok), "server": app.cfg.public_url, "version": crate::VERSION,
+        "user": u.public(), "csrf": app.signer().csrf(tok), "server": app.cfg.public_url, "version": crate::VERSION,
         "allow_self_keys": app.settings().allow_self_keys || u.is_admin(), "has_password": u.has_password,
         "panel_sso": panel_sso, "skill_url": crate::skill::page_url(),
     })))
@@ -319,7 +319,7 @@ pub fn change_password(app: &App, req: &Req, p: &Principal) -> Result<Resp> {
     app.set_password(p.user.id, &b.new)?;
     app.audit(&Actor::from(p), "user.password", &p.user.name, "");
     let (tok, c) = app.new_session(req, p.user.id)?;
-    Ok(Resp::ok(json!({"ok": true, "csrf": app.signer.csrf(&tok)})).header("Set-Cookie", c))
+    Ok(Resp::ok(json!({"ok": true, "csrf": app.signer().csrf(&tok)})).header("Set-Cookie", c))
 }
 
 // ---------- 用户（管理员） ----------

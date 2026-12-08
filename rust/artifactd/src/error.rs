@@ -58,9 +58,6 @@ pub fn not_found(msg: impl Into<String>) -> Error {
     Error::new(404, "not_found", msg)
 }
 
-pub fn forbidden(msg: impl Into<String>) -> Error {
-    Error::new(403, "forbidden", msg)
-}
 
 macro_rules! internal_from {
     ($($t:ty),*) => {$(

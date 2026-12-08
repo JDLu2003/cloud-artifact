@@ -113,6 +113,9 @@ fn rate_limited(msg: String, wait: u64) -> Error {
 
 impl App {
     pub fn client_ip(&self, req: &Req) -> String {
+        if req.forwarded {
+            return req.peer.clone();
+        }
         if self.cfg.trust_proxy {
             if let Some(ip) = req.header("x-forwarded-for").split(',').next().filter(|s| !s.is_empty()) {
                 return ip.trim().into();
@@ -196,7 +199,7 @@ impl App {
             return Err(fail!(403, "bad_origin", "请求来源不被允许"));
         }
         match secret {
-            Some(s) if !self.signer.verify_csrf(s, req.header("x-csrf-token")) => Err(fail!(403, "bad_csrf", "页面已过期，请刷新后重试")),
+            Some(s) if !self.signer().verify_csrf(s, req.header("x-csrf-token")) => Err(fail!(403, "bad_csrf", "页面已过期，请刷新后重试")),
             _ => Ok(()),
         }
     }
@@ -364,7 +367,7 @@ impl App {
         if tok.is_empty() {
             return Ok(None);
         }
-        let Some(id) = self.signer.verify_invite(&art.id, tok) else { return Ok(None) };
+        let Some(id) = self.signer().verify_invite(&art.id, tok) else { return Ok(None) };
         self.db.row("SELECT id,role,name,uses,created_at FROM invites WHERE artifact_id=? AND id=?", &p![&art.id, id])
     }
 }

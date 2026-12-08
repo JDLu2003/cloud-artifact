@@ -290,7 +290,6 @@ pub struct TocItem {
 #[derive(Default)]
 pub struct Markdown {
     pub title: String,
-    pub description: String,
     pub body: String,
     pub toc: Vec<TocItem>,
     pub has_mermaid: bool,
@@ -317,8 +316,8 @@ pub fn slugify(s: &str) -> String {
 
 pub fn markdown(src: &str) -> Markdown {
     use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-    let (title, description, body) = front_matter(src);
-    let mut doc = Markdown { title, description, ..Default::default() };
+    let (title, _, body) = front_matter(src);
+    let mut doc = Markdown { title, ..Default::default() };
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH

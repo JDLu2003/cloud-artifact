@@ -633,7 +633,7 @@ impl App {
             .collect();
         let (mut n, freed) = (0, 0);
         for k in self.blobs.list("")? {
-            if !crate::blobs::is_file_key(&k) || live.contains(&k) {
+            if !crate::blobs::is_file_key(&k) || live.contains(&k) || self.blobs.age(&k).is_some_and(|a| a < self.gc_min_age) {
                 continue;
             }
             if self.blobs.delete(&k).is_ok() {

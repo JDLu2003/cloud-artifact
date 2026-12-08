@@ -3,7 +3,7 @@
 
 use crate::error::{Error, Result};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body as HttpBody, Frame, Incoming};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -21,8 +21,10 @@ pub struct Req {
     pub query: HashMap<String, String>,
     pub headers: hyper::HeaderMap,
     pub body: Bytes,
-    /// 直接连接的对端地址。
+    /// 直接连接的对端地址；转发来的请求为入口机器看到的客户端地址。
     pub peer: String,
+    /// 其他机器转来的请求（只可能经边车的 Unix socket 进入）。
+    pub forwarded: bool,
 }
 
 impl Req {
@@ -202,6 +204,7 @@ async fn handle(h: Handler, peer: String, max_body: usize, req: hyper::Request<I
         headers: parts.headers,
         body,
         peer,
+        forwarded: false,
     };
     let head = r.method == "HEAD";
     let mut resp = tokio::task::spawn_blocking(move || h(r)).await.unwrap_or_else(|_| Resp::from(Error::internal("处理请求时崩溃")));

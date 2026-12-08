@@ -116,7 +116,7 @@ impl App {
     }
 
     fn signed_url(&self, id: &str, ver: i64, path: &str) -> String {
-        self.content_url(id, ver, &self.signer.content_token(id, ver, CONTENT_TTL), path)
+        self.content_url(id, ver, &self.signer().content_token(id, ver, CONTENT_TTL), path)
     }
 }
 
@@ -166,7 +166,7 @@ pub fn home(app: &App, req: &Req) -> Result<Resp> {
 /// 公开的当前版本用不带令牌的地址（可缓存）；其余情况签一个限时令牌。
 fn content_token(app: &App, art: &Artifact, ver: i64, manage: bool) -> String {
     if manage || art.visibility == "private" || ver != art.current_version || art.trashed() {
-        app.signer.content_token(&art.id, ver, CONTENT_TTL)
+        app.signer().content_token(&art.id, ver, CONTENT_TTL)
     } else {
         "-".into()
     }
@@ -211,7 +211,7 @@ pub fn history(app: &App, req: &Req, id: &str) -> Result<Resp> {
     }
     let p = creds.principal.unwrap();
     let csrf = match &p.channel {
-        crate::access::Channel::Session(t) => app.signer.csrf(t),
+        crate::access::Channel::Session(t) => app.signer().csrf(t),
         _ => String::new(),
     };
     Ok(app.page(200, "history.html", context! { versions => app.versions(id)?, user => p.user.public(), a => art, csrf }))
@@ -312,7 +312,7 @@ pub fn content(app: &App, req: &Req, rest: &str) -> Result<Resp> {
     let not_found = || Ok(Resp::text(404, "404 page not found"));
     let Some(ver) = ver.strip_prefix('v').and_then(|v| v.parse::<i64>().ok()) else { return not_found() };
     let Some(art) = app.artifact(id)? else { return not_found() };
-    let signed = tok != "-" && app.signer.verify_content_token(tok, id, ver);
+    let signed = tok != "-" && app.signer().verify_content_token(tok, id, ver);
     if !signed && (art.trashed() || art.visibility == "private" || ver != art.current_version) {
         if !art.trashed() && art.visibility != "private" && path.is_empty() {
             return Ok(Resp::redirect(302, &app.view_url(id)));

@@ -249,7 +249,7 @@ impl Default for Settings {
             runtime_events_keep: 5000,
             connection_limit: 1000,
             connection_limit_max: 5000,
-            audit_keep: 200_000,
+            audit_keep: 50_000,
         }
     }
 }
@@ -272,7 +272,7 @@ impl Settings {
             return Err("版本保留数和回收站天数不能为负数".into());
         }
         if self.connection_limit > self.connection_limit_max {
-            return Err("连接的默认读取条数不能超过上限".into());
+            return Err("连接的默认记录数上限不能超过声明里允许的最大值".into());
         }
         Ok(())
     }

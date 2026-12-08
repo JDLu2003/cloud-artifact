@@ -686,14 +686,26 @@ function SettingsForm({ s, reload }) {
       ${num('quota_version_mb', '单个版本', 'MB')}${num('quota_files', '单个版本的文件数', '个')}
       ${num('quota_req_per_min', '每个密钥每分钟请求', '次')}${num('quota_publish_per_min', '每个用户每分钟发布', '次')}
     </div><//>
-    <${Panel} title="版本与回收站"><div class="form-grid">
+    <${Panel} title="版本、回收站与日志"><div class="form-grid">
       ${num('max_versions', '每个 artifact 保留的版本数', '0 表示不限')}
       ${num('trash_days', '回收站保留天数', '0 表示不自动清理')}
+      ${num('audit_keep', '审计日志保留', '条')}
       <label class="f"><span>新建时的默认可见性</span><select class="i" id="s-vis" value=${f.default_visibility} onChange=${(e) => setF({ ...f, default_visibility: e.target.value })}>
         <option value="private">私有</option><option value="unlisted">持链接可看</option><option value="public">公开</option></select></label>
     </div>
     <label class="check" style="margin-top:12px"><input type="checkbox" id="s-self" checked=${f.allow_self_keys} onChange=${(e) => setF({ ...f, allow_self_keys: e.target.checked })} />允许普通用户自己签发密钥</label>
     <//>
+    <${Panel} title="共享数据（每个 artifact）"><div class="form-grid">
+      ${num('runtime_quota_mb', '数据总量上限', 'MB')}${num('runtime_record_kb', '单条记录上限', 'KB')}
+      ${num('connection_limit', '每个连接的默认记录数上限', '条')}${num('connection_limit_max', '声明里最多可调到', '条')}
+      ${num('runtime_events_keep', '保留最近的变更事件', '条')}${num('runtime_req_per_min', '每位访问者每分钟写入', '次')}
+    </div><//>
+    <${Panel} title="登录与链接"><div class="form-grid">
+      ${num('login_per_min', '每个 IP 每分钟登录尝试', '次')}${num('bad_key_per_min', '每个 IP 每分钟无效密钥', '次')}
+      ${num('join_per_min', '每个 IP 每分钟接受邀请', '次')}
+      ${num('session_days', '后台登录有效期', '天')}${num('guest_days', '受邀访客有效期', '天')}
+      ${num('content_token_hours', '私有内容链接有效期', '小时')}
+    </div><//>
     <${Panel} title="外部资源白名单">
       <p class="muted" style="margin:0 0 8px">artifact 页面只能从本服务的 /_lib/ 和这里列出的源加载脚本、样式和字体。每行一个，以 https:// 开头。</p>
       <textarea class="i" id="s-cdn" rows="6" value=${f.cdn} onInput=${(e) => setF({ ...f, cdn: e.target.value })}></textarea>
@@ -710,7 +722,7 @@ function Audit({ route }) {
   const [st] = useLoad(() => api('GET', `/audit?limit=100&offset=${offset}` + (action ? '&action=' + action : '') + (user ? '&user=' + user : '')), [action, user, offset]);
   const set = (p) => go('/audit', { action, user, ...p, offset: p.offset || '' });
   return html`<div class="stack">
-    <div class="page-head"><div><h1>审计日志</h1><p>谁在什么时候做了什么。保留最近 5 万条。</p></div></div>
+    <div class="page-head"><div><h1>审计日志</h1><p>谁在什么时候做了什么。保留条数在设置页调整。</p></div></div>
     <div class="row">
       <select class="i" style="width:auto" id="au-action" aria-label="操作类型" value=${action} onChange=${(e) => set({ action: e.target.value })}>
         <option value="">全部操作</option><option value="artifact.">Artifact</option><option value="key.">密钥</option><option value="user.">用户</option><option value="login">登录</option><option value="settings">设置</option><option value="gc">清理</option></select>

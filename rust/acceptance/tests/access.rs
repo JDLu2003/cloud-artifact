@@ -63,6 +63,27 @@ fn old_versions_need_a_signed_link() {
 }
 
 #[test]
+fn signed_link_lifetime_follows_settings() {
+    let s = Server::start();
+    let id = publish(&s.agent(), "private", "<p>私有</p>");
+    let owner = s.admin();
+    let expiry = |hours: i64| {
+        assert_eq!(owner.put("/api/admin/settings", json!({"content_token_hours": hours})).status, 200);
+        let url = owner.content_url(&id, "").expect("所有者能打开");
+        // 地址形如 /c/{id}/v1/{过期时间（36 进制）}.{签名}/
+        let tok = url.split('/').rev().nth(1).unwrap().to_string();
+        let exp = i64::from_str_radix(tok.split('.').next().unwrap(), 36).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        exp - now
+    };
+    let one = expiry(1);
+    assert!((3500..=3700).contains(&one), "设为 1 小时，实际剩余 {one} 秒");
+    let day = expiry(24);
+    assert!((86300..=86500).contains(&day), "设为 24 小时，实际剩余 {day} 秒");
+    assert_eq!(owner.put("/api/admin/settings", json!({"content_token_hours": 0})).status, 400);
+}
+
+#[test]
 fn content_runs_isolated_with_security_headers() {
     let s = Server::start();
     let agent = s.agent();

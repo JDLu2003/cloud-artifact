@@ -18,7 +18,6 @@ static ADMIN: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../web/admin");
 static VIEWER: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../web/viewer");
 static TEMPLATES: Dir = include_dir!("$CARGO_MANIFEST_DIR/templates");
 
-const CONTENT_TTL: i64 = 12 * 3600;
 const SANDBOX: &str = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock";
 
 pub fn lib_exists(p: &str) -> bool {
@@ -115,8 +114,13 @@ impl App {
         format!("{}/c/{id}/v{ver}/{tok}/{}", self.cfg.content_base(), escape_path(path))
     }
 
+    /// 签名内容地址的有效期（秒），由设置决定。
+    pub fn content_ttl(&self) -> i64 {
+        self.settings().content_token_hours * 3600
+    }
+
     fn signed_url(&self, id: &str, ver: i64, path: &str) -> String {
-        self.content_url(id, ver, &self.signer().content_token(id, ver, CONTENT_TTL), path)
+        self.content_url(id, ver, &self.signer().content_token(id, ver, self.content_ttl()), path)
     }
 }
 
@@ -166,7 +170,7 @@ pub fn home(app: &App, req: &Req) -> Result<Resp> {
 /// 公开的当前版本用不带令牌的地址（可缓存）；其余情况签一个限时令牌。
 fn content_token(app: &App, art: &Artifact, ver: i64, manage: bool) -> String {
     if manage || art.visibility == "private" || ver != art.current_version || art.trashed() {
-        app.signer().content_token(&art.id, ver, CONTENT_TTL)
+        app.signer().content_token(&art.id, ver, app.content_ttl())
     } else {
         "-".into()
     }

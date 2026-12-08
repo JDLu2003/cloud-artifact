@@ -58,9 +58,9 @@ vet:
 	go vet ./...
 
 # 交叉编译 Linux 可执行文件（服务器上没有 Go 时使用）
+# 用 Dockerfile 里的构建阶段编译 linux/amd64 与 linux/arm64，输出到 bin/linux_<架构>/
 linux:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/artifactd-linux-amd64 ./cmd/artifactd
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/artifactd-linux-arm64 ./cmd/artifactd
+	docker buildx build --platform linux/amd64,linux/arm64 --target bin --output type=local,dest=bin .
 
 docker:
 	docker compose build

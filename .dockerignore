@@ -1,6 +1,7 @@
 bin/*
-!bin/artifactd-linux-*
+!bin/linux_*/
 data/
 .env
 *.db
 .git/
+rust/target/

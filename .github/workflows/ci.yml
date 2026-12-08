@@ -1,5 +1,5 @@
 # 通用 CI 模板（vpnmgr / artifact / 一起看 共用）：
-#   - 所有 PR 和 push：make check
+#   - 所有 PR 和 push：make check，以及 Rust 版的验收测试（make rust-test）
 #   - push 到 main：构建 amd64/arm64 镜像并推送到 GHCR（:latest 和 :<sha>）
 # 不包含任何配置、密钥或数据操作；节点上的 agent 每 10 分钟拉取 :latest 自动升级。
 name: ci
@@ -22,9 +22,22 @@ jobs:
           go-version-file: go.mod
       - run: make check
 
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: make rust-test
+
   image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: check
+    needs: [check, rust]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

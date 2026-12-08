@@ -7,7 +7,7 @@
 - 每次修改都生成一个新版本，可以对比任意两个版本的源码和渲染效果，也可以回滚，历史不会被改写。
 - 多用户，按密钥鉴权。管理员签发和吊销密钥，为每个用户设置存储、数量和请求频率的限额。
 - 管理后台可以查看系统状态与资源占用，检索和浏览所有 artifact，管理用户、密钥和设置，查看审计日志。
-- 体积小。单个 Go 程序，数据存在 SQLite 和本地文件里，常驻内存十几 MB，镜像约 30 MB。
+- 体积小。服务用 Rust 编写，多机复制由一个 Go 边车负责；数据存在 SQLite 和本地文件里，常驻内存十几 MB，镜像约 40 MB。
 
 ![整体结构](docs/architecture.svg)
 
@@ -210,8 +210,10 @@ tar czf artifact-backup.tgz data/backup.db data/blobs && rm data/backup.db
 ```bash
 make test        # 单元测试和接口测试
 make build       # 本机构建
-make linux       # 交叉编译 linux/amd64 与 linux/arm64
+make linux       # 用 Docker 编译 linux/amd64 与 linux/arm64，输出到 bin/linux_<架构>/
 make check       # gofmt + vet + test -race，以及 Worker 和页面运行库的测试（CI 运行同一条命令）
+make rust        # 编译 Rust 服务和 Go 边车到 rust/target/release/
+make rust-test   # 用验收测试检验 Rust 版
 ```
 
 目录结构：

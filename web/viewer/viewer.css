@@ -77,6 +77,8 @@ code, pre, .mono { font-family: var(--mono); }
 .btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
 .btn svg { width: 16px; height: 16px; }
 select.btn { padding-right: 6px; border-color: var(--line-strong); background: var(--surface); }
+/* 下拉框默认按最长选项撑宽，版本说明一长就会挤掉标题和元信息；定宽后选中项超出部分以省略号收尾，展开的列表仍显示全文。 */
+#ver-select { width: 12em; overflow: hidden; text-overflow: ellipsis; }
 .pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12px; line-height: 20px; background: var(--accent-soft); color: var(--accent); }
 .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
 

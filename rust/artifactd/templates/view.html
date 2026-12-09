@@ -9,7 +9,7 @@
   </div>
   <nav class="bar-actions" aria-label="操作">
     {% if manage %}
-    <select id="ver-select" class="btn" data-base="/a/{{ a.id }}" aria-label="切换版本">
+    <select id="ver-select" class="btn" data-base="/a/{{ a.id }}" aria-label="切换版本" title="v{{ v.number }}{% if v.message %}：{{ v.message }}{% endif %}">
       {% for x in versions %}<option value="{{ x.number }}"{% if x.number == v.number %} selected{% endif %}>v{{ x.number }}{% if x.message %}：{{ x.message }}{% endif %}</option>{% endfor %}
     </select>
     <a class="btn" href="/a/{{ a.id }}/history">历史</a>

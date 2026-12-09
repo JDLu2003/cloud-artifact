@@ -9,7 +9,7 @@
   </div>
   <nav class="bar-actions" aria-label="操作">
     {{if .Manage}}
-    <select id="ver-select" class="btn" data-base="/a/{{.A.ID}}" aria-label="切换版本">
+    <select id="ver-select" class="btn" data-base="/a/{{.A.ID}}" aria-label="切换版本" title="v{{.V.Number}}{{if .V.Message}}：{{.V.Message}}{{end}}">
       {{range .Versions}}<option value="{{.Number}}"{{if eq .Number $.V.Number}} selected{{end}}>v{{.Number}}{{if .Message}}：{{.Message}}{{end}}</option>{{end}}
     </select>
     <a class="btn" href="/a/{{.A.ID}}/history">历史</a>

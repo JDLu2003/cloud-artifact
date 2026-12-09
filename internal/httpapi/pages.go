@@ -127,9 +127,14 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request, msg string) {
 	}
 	link, text := "/", "回到首页"
 	if u, _ := s.sessionUser(r); u == nil {
-		link, text = "/admin/?next="+url.QueryEscape(r.URL.RequestURI())+"#/login", "登录后再试"
+		link, text = loginURL(r), "登录后再试"
 	}
 	s.render(w, 404, "message.tmpl", pageMsg{Title: "找不到页面", Heading: "找不到页面", Body: msg, Link: link, LinkText: text})
+}
+
+// loginURL 是后台登录页的地址，登录后回到当前页面。
+func loginURL(r *http.Request) string {
+	return "/admin/?next=" + url.QueryEscape(r.URL.RequestURI()) + "#/login"
 }
 
 func (s *Server) pageHome(w http.ResponseWriter, r *http.Request) {
@@ -187,8 +192,13 @@ func (s *Server) pageView(w http.ResponseWriter, r *http.Request) {
 			page = cp
 		}
 	}
+	login := ""
+	if u == nil {
+		login = loginURL(r)
+	}
 	s.render(w, 200, "view.tmpl", map[string]any{
 		"A": art, "V": vinfo, "User": u, "Manage": manage, "Versions": versions,
+		"Login":  login,
 		"Src":    s.contentURL(art.ID, ver, tok, page),
 		"IsHead": ver == art.CurrentVersion,
 		"Bare":   r.URL.Query().Has("bare"),

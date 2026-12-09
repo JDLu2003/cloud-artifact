@@ -101,10 +101,7 @@ impl App {
         let msg = if msg.is_empty() { "这个页面不存在，或者你没有查看权限。" } else { msg };
         let (link, text) = match self.page_creds(req, "").ok().and_then(|c| c.principal) {
             Some(_) => ("/".to_string(), "回到首页"),
-            None => {
-                let uri = if req.raw_query.is_empty() { req.path.clone() } else { format!("{}?{}", req.path, req.raw_query) };
-                (format!("/admin/?next={}#/login", escape_query(&uri)), "登录后再试")
-            }
+            None => (login_url(req), "登录后再试"),
         };
         self.page(404, "message.html", context! { title => "找不到页面", heading => "找不到页面", body => msg, link, link_text => text })
     }
@@ -146,6 +143,12 @@ macro_rules! load {
 
 fn manage_only(app: &App, req: &Req, who: &Access, what: &str) -> Option<Resp> {
     (who.role != Role::Owner).then(|| app.not_found_page(req, &format!("只有所有者和管理员可以{what}。")))
+}
+
+/// 后台登录页的地址，登录后回到当前页面。
+fn login_url(req: &Req) -> String {
+    let uri = if req.raw_query.is_empty() { req.path.clone() } else { format!("{}?{}", req.path, req.raw_query) };
+    format!("/admin/?next={}#/login", escape_query(&uri))
 }
 
 fn version_arg(s: &str, art: &Artifact) -> Option<i64> {
@@ -191,10 +194,11 @@ pub fn view(app: &App, req: &Req, id: &str) -> Result<Resp> {
         rt["invite"] = "".into();
     }
     let user = creds.principal.as_ref().map(|p| p.user.public());
+    let login = if user.is_none() { login_url(req) } else { String::new() };
     Ok(app.page(200, "view.html", context! {
         src => app.content_url(id, ver, &content_token(app, &art, ver, manage), &page),
         is_head => ver == art.current_version, bare => req.query.contains_key("bare"),
-        a => art, v, user, manage, versions, rt,
+        a => art, v, user, login, manage, versions, rt,
     }))
 }
 

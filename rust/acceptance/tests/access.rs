@@ -164,3 +164,18 @@ fn disabling_a_user_cuts_off_keys_and_sessions() {
     let r = s.anon().post("/api/admin/login", json!({"username": "dave", "password": "dave-password-1"}));
     assert_eq!(r.status, 401);
 }
+
+#[test]
+fn view_page_offers_login_only_to_visitors() {
+    let s = Server::start();
+    let id = publish(&s.agent(), "unlisted", "<p>持链接</p>");
+    let path = format!("/a/{id}");
+
+    // 模板会把属性里的 / 转成 &#x2f;，浏览器读取时还原
+    let anon = s.anon().get(&path).text().replace("&#x2f;", "/");
+    assert!(anon.contains(">登录</a>"), "未登录时工具栏有登录入口");
+    assert!(anon.contains(&format!("/admin/?next=%2Fa%2F{id}#/login")), "登录后回到这个页面");
+
+    let owner = s.admin().get(&path).text();
+    assert!(!owner.contains(">登录</a>"), "已登录不再显示");
+}

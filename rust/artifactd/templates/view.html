@@ -17,6 +17,7 @@
     <a class="btn hide-sm" href="/a/{{ a.id }}/source?v={{ v.number }}">源码</a>
     {% endif %}
     {% if manage and rt.declared %}<button class="btn" id="art-people" type="button">参与者</button>{% endif %}
+    {% if login %}<a class="btn" href="{{ login }}" title="登录后可以切换版本、查看历史和源码">登录</a>{% endif %}
     <a class="btn outline" href="{{ src }}" target="_blank" rel="noopener">新窗口打开</a>
   </nav>
 </header>

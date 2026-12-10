@@ -364,7 +364,7 @@ pub fn markdown_page(_app: &App, art: &Artifact, src: &str) -> std::result::Resu
     let updated = cst(art.updated_at).format(time::macros::format_description!("[year] 年 [month padding:none] 月 [day padding:none] 日")).unwrap();
     render("markdown.html", context! {
         title, body => doc.body, toc, has_mermaid => doc.has_mermaid, has_math => doc.has_math, has_code => doc.has_code,
-        updated, owner => art.owner_name,
+        comments => doc.comments, updated, owner => art.owner_name,
     })
 }
 

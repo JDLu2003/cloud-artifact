@@ -343,7 +343,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   var byKey = {};
   blocks.forEach(function (b) { byKey[b.key] = b; });
 
-  var items = [], current = null, open = false, me = null;
+  var items = [], current = null, open = false;
 
   // 评论栏
   var fab = el('button', 'cm-fab'); fab.type = 'button'; fab.hidden = true;
@@ -418,7 +418,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   function form(placeholder, submit, onCancel) {
     var f = el('form', 'cm-form'), ta = document.createElement('textarea');
     ta.placeholder = placeholder; ta.maxLength = 2000; ta.required = true; ta.rows = 3;
-    var row = el('div', 'row'), err = el('span', 'err'), ok = el('button', 'cm-btn', '发送'); ok.type = 'submit';
+    var row = el('div', 'row'), err = el('span', 'err'), ok = el('button', 'cm-btn', '发送'); ok.type = 'submit'; ok.title = 'Ctrl+Enter';
     row.append(err);
     if (onCancel) { var c = el('button', 'cm-btn ghost', '取消'); c.type = 'button'; c.onclick = onCancel; row.append(c); }
     row.append(ok);
@@ -446,7 +446,6 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
     q.append(el('span', null, r.quote || ''));
     q.type = 'button';
     if (t.at) q.onclick = function () { select(t.at.key); t.at.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
-    else q.title = '这段原文在当前版本里已经改动或删除';
     box.append(q, message(r));
     t.replies.forEach(function (c) { box.append(message(c)); });
     var acts = el('div', 'cm-acts'), canReply = !art.readonly && conn.can('add');
@@ -494,16 +493,14 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
       var b = byKey[current], nw = el('div', 'cm-new');
       var nq = el('div', 'cm-quote'); nq.append(el('span', null, b.text.slice(0, 200)));
       nw.append(nq);
-      nw.append(form('写下评论（Ctrl+Enter 发送）', function (text) {
+      nw.append(form('添加评论…', function (text) {
         return conn.do('add', { block: b.key, quote: b.text.slice(0, 600), text: text }).then(function () { select(null); });
       }, function () { select(null); }));
       nodes.push(nw);
     } else if (art.readonly) {
-      nodes.push(el('p', 'cm-hint', '这是历史版本，只能查看评论。'));
+      nodes.push(el('p', 'cm-hint', '历史版本不能评论'));
     } else if (!canAdd) {
-      nodes.push(el('p', 'cm-hint', me && me.role === 'reader' ? '你可以查看评论，但没有评论权限。' : '没有评论权限。'));
-    } else if (!current) {
-      nodes.push(el('p', 'cm-hint', '点击段落旁的评论按钮，针对这一段发表意见。'));
+      nodes.push(el('p', 'cm-hint', '没有评论权限'));
     }
     var shown = all;
     if (current) shown.sort(function (a, b2) { return ((b2.at && b2.at.key === current) - (a.at && a.at.key === current)); });
@@ -511,12 +508,12 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
     var gone = shown.filter(function (t) { return !t.at; });
     placed.forEach(function (t) { nodes.push(threadBox(t)); });
     if (gone.length) { nodes.push(el('p', 'cm-group', '原文已改动')); gone.forEach(function (t) { nodes.push(threadBox(t)); }); }
-    if (!shown.length) nodes.push(el('p', 'cm-hint', '还没有评论。'));
+    if (!shown.length) nodes.push(el('p', 'cm-hint', '还没有评论'));
     body.replaceChildren.apply(body, nodes);
   }
 
   art.on('status', function (s) { if (s === 'standalone' || s === 'closed') { fab.hidden = true; panel.hidden = true; } });
-  art.me().then(function (m) { me = m; render(); }, function () {});
+  art.me().then(render, function () {}); // 身份到了才能判断权限
   conn.watch(function (state) { items = (state && state.items) || []; render(); });
 })();
 </script>{% endif %}

@@ -174,6 +174,7 @@ pub fn short(s: &str, n: usize) -> String {
 re!(FRONT_BLOCK, r"(?s)\A---\r?\n(.*?)\r?\n---\r?\n");
 re!(FRONT_TITLE, r#"(?m)^title:\s*["']?(.+?)["']?\s*$"#);
 re!(FRONT_DESC, r#"(?m)^description:\s*["']?(.+?)["']?\s*$"#);
+re!(FRONT_COMMENTS, r#"(?m)^comments:\s*["']?([A-Za-z0-9_]+)["']?\s*$"#);
 re!(MD_TITLE, r"(?m)^#\s+(.+?)\s*#*\s*$");
 re!(META_DESC, r#"(?is)<meta\s+[^>]*name=["']description["'][^>]*content=["']([^"']+)["']"#);
 re!(META_DESC2, r#"(?is)<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']description["']"#);
@@ -184,6 +185,14 @@ pub fn front_matter(src: &str) -> (String, String, &str) {
     let block = m.get(1).unwrap().as_str();
     let get = |re: &Regex| re.captures(block).map(|c| c[1].to_string()).unwrap_or_default();
     (get(&FRONT_TITLE), get(&FRONT_DESC), &src[m.get(0).unwrap().end()..])
+}
+
+/// 前置元数据里的 `comments:`：评论存放的连接名，没写时为空。
+pub fn front_comments(src: &str) -> String {
+    FRONT_BLOCK
+        .captures(src)
+        .and_then(|m| FRONT_COMMENTS.captures(m.get(1).unwrap().as_str()).map(|c| c[1].to_string()))
+        .unwrap_or_default()
 }
 
 /// 入口文件的类型：html、markdown 或 svg。
@@ -295,6 +304,8 @@ pub struct Markdown {
     pub has_mermaid: bool,
     pub has_math: bool,
     pub has_code: bool,
+    /// 开启评论时存放评论的连接名。
+    pub comments: String,
 }
 
 re!(MERMAID_BLOCK, r#"(?s)<pre><code class="language-mermaid">(.*?)</code></pre>"#);
@@ -317,12 +328,13 @@ pub fn slugify(s: &str) -> String {
 pub fn markdown(src: &str) -> Markdown {
     use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
     let (title, _, body) = front_matter(src);
-    let mut doc = Markdown { title, ..Default::default() };
+    let mut doc = Markdown { title, comments: front_comments(src), ..Default::default() };
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_DEFINITION_LIST;
+        | Options::ENABLE_DEFINITION_LIST
+        | Options::ENABLE_GFM;
     let mut events: Vec<Event> = Parser::new_ext(body, opts).collect();
     let mut used = std::collections::HashMap::<String, usize>::new();
     let mut first_h1 = true;

@@ -240,3 +240,40 @@ fn data_survives_new_versions_and_history_is_read_only() {
     owner.post(&format!("/api/v1/artifacts/{id}/restore"), json!({"version": 1}));
     assert_eq!(items(&owner, &id, "tasks").len(), 1, "重新发布、回滚都不影响数据");
 }
+
+const DOC: &str = "---\ntitle: 评审稿\ncomments: notes\n---\n\n# 评审稿\n\n第一段。\n\n> [!WARNING]\n> 发布窗口需要提前。\n";
+
+#[test]
+fn markdown_comments_are_an_option_backed_by_a_declared_connection() {
+    let s = Server::start();
+    let agent = s.agent();
+    let decl = json!({"connections": {"notes": {"use": "store", "do": {"add": "guest", "remove": "author"}}}});
+    let id = agent.publish(json!({"files": {"index.md": DOC, "artifact.json": decl.to_string()}}))["id"].as_str().unwrap().to_string();
+    let page = agent.read_file(&id, "index.md").text();
+    assert!(page.contains(r#"data-comments="notes""#), "页面标明评论用的连接：{page}");
+    assert!(page.contains("/_lib/art.js"), "开启评论时加载运行库");
+    assert!(page.contains(r#"class="markdown-alert-warning""#), "GitHub 写法的提示块：{page}");
+
+    // 评论就是连接里的记录，权限按声明
+    let c = act(&agent, &id, "notes", "add", json!({"block": "k1", "quote": "第一段。", "text": "这里要补数据"}));
+    assert_eq!(c["result"]["item"]["text"], "这里要补数据");
+    assert_eq!(items(&agent, &id, "notes").len(), 1);
+
+    // 不写 comments 的文档不带评论
+    let plain = agent.publish(json!({"files": {"index.md": DOC.replace("comments: notes\n", "")}}))["id"].as_str().unwrap().to_string();
+    let page = agent.read_file(&plain, "index.md").text();
+    assert!(!page.contains("data-comments") && !page.contains("/_lib/art.js"), "没开启评论时不加载运行库");
+}
+
+#[test]
+fn markdown_comments_without_a_declaration_are_flagged() {
+    let s = Server::start();
+    let agent = s.agent();
+    let r = agent.post("/api/v1/artifacts", json!({"files": {"index.md": DOC}}));
+    let rules: Vec<String> = r.json()["warnings"].as_array().unwrap().iter().map(|w| w["rule"].as_str().unwrap().to_string()).collect();
+    assert!(rules.contains(&"missing-declaration".to_string()), "写了 comments 却没声明连接：{rules:?}");
+    let decl = json!({"connections": {"talk": "store"}}).to_string();
+    let r = agent.post("/api/v1/artifacts", json!({"files": {"index.md": DOC, "artifact.json": decl}}));
+    let rules: Vec<String> = r.json()["warnings"].as_array().unwrap().iter().map(|w| w["rule"].as_str().unwrap().to_string()).collect();
+    assert!(rules.contains(&"unknown-connection".to_string()), "comments 指向没声明的连接：{rules:?}");
+}

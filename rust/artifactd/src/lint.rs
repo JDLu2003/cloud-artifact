@@ -578,6 +578,13 @@ impl Policy {
         let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (p, b) in &input.files {
             let ext = crate::files::ext(p);
+            if ext == "md" || ext == "markdown" {
+                let n = crate::render::front_comments(&String::from_utf8_lossy(b));
+                if !n.is_empty() {
+                    used.entry(n).or_default().push(p.clone());
+                }
+                continue;
+            }
             if !["html", "htm", "js", "mjs"].contains(&ext.as_str()) {
                 continue;
             }

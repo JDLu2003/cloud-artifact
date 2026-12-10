@@ -15,7 +15,7 @@
   --panel: #fffdf8; --shadow: 0 10px 30px rgba(20, 24, 32, .14);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
   --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  --measure: 50em;
+  --measure: 72em; --toc-w: 200px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -48,26 +48,24 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* ---------- 版心 ---------- */
-.wrap { max-width: var(--measure); margin: 0 auto; padding-top: 48px; }
-@media (max-width: 1000px) { .wrap { padding-top: 26px; } }
-.doc { min-width: 0; }
+/* ---------- 版心：目录贴左缘，正文占满其余宽度 ---------- */
+.wrap { padding-top: 40px; }
+.wrap.has-toc { margin-left: calc(var(--toc-w) + 8px); }
+.wrap:not(.has-toc) .doc { margin: 0 auto; }
+.doc { min-width: 0; max-width: var(--measure); padding-right: 40px; }
 .doc > :first-child { margin-top: 0; }
+@media (max-width: 1000px) { .wrap.has-toc { margin-left: 0; } .wrap { padding-top: 24px; } .doc { padding-right: 0; } }
 
-/* ---------- 目录：左缘一列短线标出各小节，悬停或聚焦时展开，不占正文宽度 ---------- */
-.toc { position: fixed; left: 0; top: 50%; transform: translateY(-50%); z-index: 35; padding: 12px 16px 12px 20px; }
-.toc-marks { display: flex; flex-direction: column; gap: 9px; padding: 4px 0; background: none; border: 0; cursor: pointer; max-height: 60vh; overflow: hidden; }
-.toc-marks i { display: block; height: 2px; width: 16px; border-radius: 2px; background: var(--line-strong); transition: background-color .15s; }
-.toc-marks i.l3 { width: 9px; }
-.toc-marks i.on { background: var(--accent); }
-.toc-pop { position: absolute; left: 12px; top: 50%; transform: translate(-6px, -50%); width: 270px; max-height: 72vh; overflow: auto; scrollbar-width: thin;
-  padding: 10px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
-  font-size: 13px; line-height: 1.5; opacity: 0; visibility: hidden; transition: opacity .15s ease, transform .15s ease, visibility .15s; }
-.toc:hover .toc-pop, .toc:focus-within .toc-pop { opacity: 1; visibility: visible; transform: translate(0, -50%); }
-.toc-pop a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--fg-soft); text-decoration: none; }
-.toc-pop a.l3 { padding-left: 22px; color: var(--muted); font-size: 12.5px; }
-.toc-pop a:hover { background: var(--bg-soft); color: var(--fg); }
-.toc-pop a.on { color: var(--accent); font-weight: 600; }
+/* ---------- 目录 ---------- */
+.toc { position: fixed; top: 0; bottom: 0; left: 0; width: calc(var(--toc-w) + 20px); overflow: auto; scrollbar-width: thin;
+  padding: 40px 12px 24px 20px; font-size: 13px; line-height: 1.5; }
+.toc-label { margin: 0 0 10px; font-size: 10.5px; letter-spacing: .24em; color: var(--muted); font-weight: 600; }
+.toc a { display: block; padding: 4px 0 4px 10px; border-left: 2px solid transparent; color: var(--fg-soft); text-decoration: none; transition: color .15s, border-color .15s; }
+.toc a.l2 { font-weight: 600; color: var(--fg); margin-top: 6px; }
+.toc a.l2:first-of-type { margin-top: 0; }
+.toc a.l3 { padding-left: 20px; font-size: 12.5px; color: var(--muted); }
+.toc a:hover { color: var(--accent); }
+.toc a.on { color: var(--accent); border-left-color: var(--accent); }
 .toc-mobile { display: none; margin: 0 0 28px; font-size: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-soft); padding: 0 16px; }
 .toc-mobile summary { cursor: pointer; padding: 12px 0; font-weight: 600; list-style: none; }
 .toc-mobile summary::-webkit-details-marker { display: none; }
@@ -154,7 +152,7 @@ body {
 .cm-block.cm-has { background: var(--hit); box-shadow: -8px 0 0 var(--hit), 8px 0 0 var(--hit); border-radius: 2px; }
 .cm-block.cm-on { background: var(--accent-soft); box-shadow: -8px 0 0 var(--accent-soft), 8px 0 0 var(--accent-soft); }
 /* 评论按钮放在正文之外的一层，按段落位置对齐，不改动正文的结构 */
-.cm-layer { position: absolute; top: 0; left: 100%; width: 0; height: 0; }
+.cm-layer { position: absolute; top: 0; left: calc(100% - 50px); width: 0; height: 0; }
 .cm-pin { position: absolute; left: 14px; min-width: 30px; height: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   font: 600 12px/1 var(--sans); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 13px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .cm-pin[hidden] { display: none; }
@@ -217,7 +215,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
 @media print {
   body { background: #fff; color: #000; font-size: 11pt; padding: 0; }
   .toc, .toc-mobile, .rail, .cm-pin, .cm-fab, .cm-panel { display: none !important; }
-  .wrap { max-width: none; padding: 0; }
+  .wrap, .wrap.has-toc { margin: 0; padding: 0; } .doc { max-width: none; padding: 0; }
   .doc h2 { break-after: avoid; }
   .doc .table-wrap { overflow: visible; background: #fff; }
 }
@@ -230,8 +228,8 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   <div class="rail-track"><div class="rail-fill" id="rail-fill"></div></div>
   <div class="rail-tip"><span class="rail-pct" id="rail-pct">0%</span><span class="rail-num"><b id="rail-read">0</b> / <span id="rail-total">0</span> 字</span></div>
 </div>
-{% if toc %}<nav class="toc" aria-label="目录"><button class="toc-marks" type="button" aria-label="目录">{% for t in toc %}<i class="l{{ t.level }}"></i>{% endfor %}</button><div class="toc-pop" data-toc>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</div></nav>{% endif %}
-<main class="wrap">
+{% if toc %}<nav class="toc" aria-label="目录"><p class="toc-label">目录</p><div data-toc>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</div></nav>{% endif %}
+<main class="wrap{% if toc %} has-toc{% endif %}">
   <article class="doc">
     {% if toc %}<details class="toc-mobile"><summary>目录</summary><nav>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</nav></details>{% endif %}
 {{ body|safe }}
@@ -252,7 +250,6 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   var readEl = document.getElementById('rail-read');
   var heads = [].slice.call(doc.querySelectorAll('h2[id], h3[id]'));
   var links = [].slice.call(document.querySelectorAll('[data-toc] a'));
-  var marks = [].slice.call(document.querySelectorAll('.toc-marks i'));
   var blocks = [].slice.call(doc.querySelectorAll('p, h1, h2, h3, h4, li, th, td, pre, blockquote > p'))
     .map(function (el) { return { el: el, len: (el.textContent || '').replace(/\s+/g, '').length }; })
     .filter(function (o) { return o.len > 0; });
@@ -279,11 +276,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
     for (var j = 0; j < heads.length; j++) if (heads[j].getBoundingClientRect().top <= 140) active = heads[j];
     if (active !== current) {
       current = active;
-      links.forEach(function (a, i) {
-        var on = !!active && a.getAttribute('href') === '#' + active.id;
-        a.classList.toggle('on', on);
-        if (marks[i]) marks[i].classList.toggle('on', on);
-      });
+      links.forEach(function (a) { a.classList.toggle('on', !!active && a.getAttribute('href') === '#' + active.id); });
     }
   }
   window.addEventListener('scroll', function () {

@@ -15,7 +15,7 @@
   --panel: #fffdf8; --shadow: 0 10px 30px rgba(20, 24, 32, .14);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
   --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  --measure: 44em;
+  --measure: 72em; --toc-w: 200px;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -48,20 +48,22 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* ---------- 版心 ---------- */
-.wrap { max-width: var(--measure); margin: 0 auto; padding-top: 48px; }
-.wrap.has-toc { max-width: calc(var(--measure) + 276px); display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; align-items: start; }
-@media (max-width: 1000px) { .wrap.has-toc { grid-template-columns: minmax(0, 1fr); gap: 0; } .wrap { padding-top: 26px; } }
-.doc { min-width: 0; }
+/* ---------- 版心：目录贴左缘，正文占满其余宽度 ---------- */
+.wrap { padding-top: 40px; }
+.wrap.has-toc { margin-left: calc(var(--toc-w) + 8px); }
+.wrap:not(.has-toc) .doc { margin: 0 auto; }
+.doc { min-width: 0; max-width: var(--measure); padding-right: 40px; }
 .doc > :first-child { margin-top: 0; }
+@media (max-width: 1000px) { .wrap.has-toc { margin-left: 0; } .wrap { padding-top: 24px; } .doc { padding-right: 0; } }
 
 /* ---------- 目录 ---------- */
-.toc { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow: auto; font-size: 13px; line-height: 1.55; scrollbar-width: thin; padding-bottom: 8px; }
-.toc-label { margin: 0 0 12px; font-size: 10.5px; letter-spacing: .24em; color: var(--muted); font-weight: 600; }
-.toc a { display: block; padding: 5px 0 5px 12px; border-left: 2px solid transparent; color: var(--fg-soft); text-decoration: none; transition: color .15s, border-color .15s; }
-.toc a.l2 { font-weight: 600; color: var(--fg); margin-top: 7px; }
-.toc a.l2:first-child { margin-top: 0; }
-.toc a.l3 { padding-left: 24px; font-size: 12.5px; color: var(--muted); }
+.toc { position: fixed; top: 0; bottom: 0; left: 0; width: calc(var(--toc-w) + 20px); overflow: auto; scrollbar-width: thin;
+  padding: 40px 12px 24px 20px; font-size: 13px; line-height: 1.5; }
+.toc-label { margin: 0 0 10px; font-size: 10.5px; letter-spacing: .24em; color: var(--muted); font-weight: 600; }
+.toc a { display: block; padding: 4px 0 4px 10px; border-left: 2px solid transparent; color: var(--fg-soft); text-decoration: none; transition: color .15s, border-color .15s; }
+.toc a.l2 { font-weight: 600; color: var(--fg); margin-top: 6px; }
+.toc a.l2:first-of-type { margin-top: 0; }
+.toc a.l3 { padding-left: 20px; font-size: 12.5px; color: var(--muted); }
 .toc a:hover { color: var(--accent); }
 .toc a.on { color: var(--accent); border-left-color: var(--accent); }
 .toc-mobile { display: none; margin: 0 0 28px; font-size: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-soft); padding: 0 16px; }
@@ -150,7 +152,7 @@ body {
 .cm-block.cm-has { background: var(--hit); box-shadow: -8px 0 0 var(--hit), 8px 0 0 var(--hit); border-radius: 2px; }
 .cm-block.cm-on { background: var(--accent-soft); box-shadow: -8px 0 0 var(--accent-soft), 8px 0 0 var(--accent-soft); }
 /* 评论按钮放在正文之外的一层，按段落位置对齐，不改动正文的结构 */
-.cm-layer { position: absolute; top: 0; left: 100%; width: 0; height: 0; }
+.cm-layer { position: absolute; top: 0; left: calc(100% - 50px); width: 0; height: 0; }
 .cm-pin { position: absolute; left: 14px; min-width: 30px; height: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   font: 600 12px/1 var(--sans); color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 13px; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .cm-pin[hidden] { display: none; }
@@ -168,19 +170,15 @@ body {
   background: var(--panel); border-left: 1px solid var(--line); box-shadow: var(--shadow); font-size: 14px; line-height: 1.7; }
 body.cm-open { padding-right: calc(380px + 16px); }
 body.cm-open .rail, body.cm-open .cm-fab { display: none; }
-/* 评论栏打开时空间不够，收起左侧目录，给段落旁的评论按钮留出位置 */
-@media (max-width: 1560px) { body.cm-open .wrap.has-toc { display: block; max-width: var(--measure); } body.cm-open .toc { display: none; } }
 @media (max-width: 900px) { body.cm-open { padding-right: max(16px, env(safe-area-inset-right, 0px)); } .cm-panel { top: auto; height: 72vh; width: 100vw; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; } }
 .cm-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
 .cm-head h2 { margin: 0; font-size: 15px; font-weight: 700; flex: 1; }
 .cm-head .cm-count { font-weight: 400; color: var(--muted); margin-left: 6px; }
-.cm-toggle { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .cm-body { flex: 1; overflow: auto; padding: 12px 16px 24px; overscroll-behavior: contain; }
 .cm-hint { color: var(--muted); font-size: 13px; margin: 6px 0 12px; }
 .cm-group { margin: 18px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .12em; color: var(--muted); }
 .cm-thread { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); margin: 0 0 12px; }
 .cm-thread.on { border-color: var(--accent); }
-.cm-thread.done { opacity: .62; }
 .cm-quote { display: block; width: 100%; text-align: left; font: inherit; font-size: 12.5px; line-height: 1.6; color: var(--muted); background: none; border: 0; border-bottom: 1px solid var(--line);
   padding: 9px 12px 8px 22px; cursor: pointer; position: relative; }
 .cm-quote span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -217,7 +215,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
 @media print {
   body { background: #fff; color: #000; font-size: 11pt; padding: 0; }
   .toc, .toc-mobile, .rail, .cm-pin, .cm-fab, .cm-panel { display: none !important; }
-  .wrap, .wrap.has-toc { display: block; max-width: none; padding: 0; }
+  .wrap, .wrap.has-toc { margin: 0; padding: 0; } .doc { max-width: none; padding: 0; }
   .doc h2 { break-after: avoid; }
   .doc .table-wrap { overflow: visible; background: #fff; }
 }
@@ -230,8 +228,8 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   <div class="rail-track"><div class="rail-fill" id="rail-fill"></div></div>
   <div class="rail-tip"><span class="rail-pct" id="rail-pct">0%</span><span class="rail-num"><b id="rail-read">0</b> / <span id="rail-total">0</span> 字</span></div>
 </div>
+{% if toc %}<nav class="toc" aria-label="目录"><p class="toc-label">目录</p><div data-toc>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</div></nav>{% endif %}
 <main class="wrap{% if toc %} has-toc{% endif %}">
-  {% if toc %}<aside class="toc" aria-label="目录"><p class="toc-label">目录</p><nav data-toc>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</nav></aside>{% endif %}
   <article class="doc">
     {% if toc %}<details class="toc-mobile"><summary>目录</summary><nav>{% for t in toc %}<a class="l{{ t.level }}" href="#{{ t.id }}">{{ t.text }}</a>{% endfor %}</nav></details>{% endif %}
 {{ body|safe }}
@@ -292,7 +290,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
 </script>
 {% if comments %}<script src="/_lib/art.js"></script>
 <script>
-// 段落评论：评论存在 store 连接里，每条是 { block, quote, text, parent?, resolved? }。
+// 段落评论：评论存在 store 连接里，每条是 { block, quote, text, parent? }。
 // block 是段落文字的指纹，quote 是当时的原文；新版本里找不到同样的段落时按原文相似度找回。
 (function () {
   if (!window.art) return;
@@ -345,7 +343,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   var byKey = {};
   blocks.forEach(function (b) { byKey[b.key] = b; });
 
-  var items = [], current = null, showDone = false, open = false, me = null;
+  var items = [], current = null, open = false;
 
   // 评论栏
   var fab = el('button', 'cm-fab'); fab.type = 'button'; fab.hidden = true;
@@ -353,16 +351,13 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   var panel = el('aside', 'cm-panel'); panel.hidden = true; panel.setAttribute('aria-label', '评论');
   var head = el('div', 'cm-head'), h = el('h2', null, '评论'), count = el('span', 'cm-count');
   h.append(count);
-  var tg = el('label', 'cm-toggle'), cb = document.createElement('input'); cb.type = 'checkbox';
-  tg.append(cb, document.createTextNode('已解决'));
   var x = el('button', 'cm-x', '×'); x.type = 'button'; x.setAttribute('aria-label', '关闭评论栏');
-  head.append(h, tg, x);
+  head.append(h, x);
   var body = el('div', 'cm-body');
   panel.append(head, body);
   document.body.append(fab, panel);
   fab.onclick = function () { setOpen(true); };
   x.onclick = function () { setOpen(false); select(null); };
-  cb.onchange = function () { showDone = cb.checked; render(); };
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && open) { setOpen(false); select(null); } });
 
   function setOpen(v) { open = v; panel.hidden = !v; document.body.classList.toggle('cm-open', v); render(); place(); }
@@ -423,7 +418,7 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   function form(placeholder, submit, onCancel) {
     var f = el('form', 'cm-form'), ta = document.createElement('textarea');
     ta.placeholder = placeholder; ta.maxLength = 2000; ta.required = true; ta.rows = 3;
-    var row = el('div', 'row'), err = el('span', 'err'), ok = el('button', 'cm-btn', '发送'); ok.type = 'submit';
+    var row = el('div', 'row'), err = el('span', 'err'), ok = el('button', 'cm-btn', '发送'); ok.type = 'submit'; ok.title = 'Ctrl+Enter';
     row.append(err);
     if (onCancel) { var c = el('button', 'cm-btn ghost', '取消'); c.type = 'button'; c.onclick = onCancel; row.append(c); }
     row.append(ok);
@@ -438,23 +433,21 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
     return f;
   }
 
-  function message(c, isRoot) {
+  function message(c) {
     var m = el('div', 'cm-msg'), meta = el('div', 'cm-meta');
     meta.append(el('b', null, (c._by && c._by.name) || '匿名'), el('span', null, when(c._at)), el('span', 'sp'));
-    if (isRoot && c.resolved) meta.append(el('span', null, '已解决'));
     m.append(meta, el('p', 'cm-text', c.text));
     return m;
   }
 
   function threadBox(t) {
-    var r = t.root, box = el('div', 'cm-thread' + (r.resolved ? ' done' : '') + (t.at && t.at.key === current ? ' on' : ''));
+    var r = t.root, box = el('div', 'cm-thread' + (t.at && t.at.key === current ? ' on' : ''));
     var q = el('button', 'cm-quote' + (t.at ? '' : ' gone'));
     q.append(el('span', null, r.quote || ''));
     q.type = 'button';
     if (t.at) q.onclick = function () { select(t.at.key); t.at.el.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
-    else q.title = '这段原文在当前版本里已经改动或删除';
-    box.append(q, message(r, true));
-    t.replies.forEach(function (c) { box.append(message(c, false)); });
+    box.append(q, message(r));
+    t.replies.forEach(function (c) { box.append(message(c)); });
     var acts = el('div', 'cm-acts'), canReply = !art.readonly && conn.can('add');
     if (canReply) {
       var rb = el('button', 'cm-link', '回复'); rb.type = 'button';
@@ -463,11 +456,6 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
         box.querySelector('textarea').focus();
       };
       acts.append(rb);
-    }
-    if (!art.readonly && conn.can('update', r)) {
-      var sb = el('button', 'cm-link', r.resolved ? '重新打开' : '解决'); sb.type = 'button';
-      sb.onclick = function () { conn.do('update', { id: r.id, resolved: !r.resolved }).catch(function (e) { alert(e.message); }); };
-      acts.append(sb);
     }
     if (!art.readonly && conn.can('remove', r)) {
       var db = el('button', 'cm-link', '删除'); db.type = 'button';
@@ -483,9 +471,9 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
   }
 
   function render() {
-    var all = threads(), live = all.filter(function (t) { return !t.root.resolved; });
+    var all = threads();
     var per = {};
-    live.forEach(function (t) { if (t.at) per[t.at.key] = (per[t.at.key] || 0) + 1; });
+    all.forEach(function (t) { if (t.at) per[t.at.key] = (per[t.at.key] || 0) + 1; });
     var canAdd = !art.readonly && conn.can('add');
     blocks.forEach(function (b) {
       var n = per[b.key] || 0;
@@ -495,9 +483,9 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
       b.pin.setAttribute('aria-label', n ? n + ' 条评论' : '评论这一段');
       b.el.classList.toggle('cm-has', n > 0);
     });
-    count.textContent = live.length ? String(live.length) : '';
+    count.textContent = all.length ? String(all.length) : '';
     fab.hidden = open || !(all.length || canAdd);
-    fab.querySelector('span').textContent = live.length ? '评论 ' + live.length : '评论';
+    fab.querySelector('span').textContent = all.length ? '评论 ' + all.length : '评论';
     if (!open) return;
 
     var nodes = [];
@@ -505,29 +493,27 @@ body.cm-open .rail, body.cm-open .cm-fab { display: none; }
       var b = byKey[current], nw = el('div', 'cm-new');
       var nq = el('div', 'cm-quote'); nq.append(el('span', null, b.text.slice(0, 200)));
       nw.append(nq);
-      nw.append(form('写下评论（Ctrl+Enter 发送）', function (text) {
-        return conn.do('add', { block: b.key, quote: b.text.slice(0, 600), text: text });
+      nw.append(form('添加评论…', function (text) {
+        return conn.do('add', { block: b.key, quote: b.text.slice(0, 600), text: text }).then(function () { select(null); });
       }, function () { select(null); }));
       nodes.push(nw);
     } else if (art.readonly) {
-      nodes.push(el('p', 'cm-hint', '这是历史版本，只能查看评论。'));
+      nodes.push(el('p', 'cm-hint', '历史版本不能评论'));
     } else if (!canAdd) {
-      nodes.push(el('p', 'cm-hint', me && me.role === 'reader' ? '你可以查看评论，但没有评论权限。' : '没有评论权限。'));
-    } else if (!current) {
-      nodes.push(el('p', 'cm-hint', '点击段落旁的评论按钮，针对这一段发表意见。'));
+      nodes.push(el('p', 'cm-hint', '没有评论权限'));
     }
-    var shown = all.filter(function (t) { return showDone || !t.root.resolved; });
+    var shown = all;
     if (current) shown.sort(function (a, b2) { return ((b2.at && b2.at.key === current) - (a.at && a.at.key === current)); });
     var placed = shown.filter(function (t) { return t.at; }).sort(function (a, b2) { return current ? 0 : a.at.n - b2.at.n || a.root.id - b2.root.id; });
     var gone = shown.filter(function (t) { return !t.at; });
     placed.forEach(function (t) { nodes.push(threadBox(t)); });
     if (gone.length) { nodes.push(el('p', 'cm-group', '原文已改动')); gone.forEach(function (t) { nodes.push(threadBox(t)); }); }
-    if (!shown.length) nodes.push(el('p', 'cm-hint', all.length ? '没有未解决的评论。' : '还没有评论。'));
+    if (!shown.length) nodes.push(el('p', 'cm-hint', '还没有评论'));
     body.replaceChildren.apply(body, nodes);
   }
 
   art.on('status', function (s) { if (s === 'standalone' || s === 'closed') { fab.hidden = true; panel.hidden = true; } });
-  art.me().then(function (m) { me = m; render(); }, function () {});
+  art.me().then(render, function () {}); // 身份到了才能判断权限
   conn.watch(function (state) { items = (state && state.items) || []; render(); });
 })();
 </script>{% endif %}

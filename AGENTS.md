@@ -14,6 +14,8 @@
 - 页面运行库 `web/lib/art.js` 与查看页 `web/viewer/viewer.js` 之间经 MessagePort 通信（请求 `op`、推送 `push`），改协议时两边同步改；`test/art.test.mjs` 覆盖运行库的状态合并。
 - 集群复制逻辑在公开库 `github.com/JDLu2003/vps-cluster`。
 
+- 镜像里运行的是 `rust/artifactd`；Go 版服务端只用于验收测试里的新旧版本互通，新功能只加在 Rust 版。后台保存的检查规则（`rust/artifactd/src/rules.rs`）存在控制库 `kv` 表的 `lint_rules`，叠加在默认规则之上；`GET /api/v1/events` 汇总一个用户名下全部 artifact 的事件，阅读进度由技能脚本在本机保存，服务端不记录。
+
 ## 规则
 
 - 具体配置（地址、密钥、R2 参数）只放环境变量或管理后台设置，不进代码和 CI。

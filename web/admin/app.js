@@ -62,7 +62,7 @@ const ACTIONS = {
   'artifact.create': '新建', 'artifact.publish': '发布新版本', 'artifact.edit': '局部编辑', 'artifact.restore': '恢复版本',
   'artifact.meta': '修改信息', 'artifact.delete': '移入回收站', 'artifact.undelete': '从回收站恢复', 'artifact.purge': '彻底删除',
   'key.issue': '签发密钥', 'key.revoke': '吊销密钥', 'user.create': '创建用户', 'user.update': '修改用户', 'user.delete': '删除用户',
-  'user.password': '修改密码', login: '登录', 'login.fail': '登录失败', 'settings.update': '修改设置', gc: '清理文件', bootstrap: '初始化',
+  'user.password': '修改密码', login: '登录', 'login.fail': '登录失败', 'settings.update': '修改设置', 'lint.update': '修改检查规则', 'lint.delete': '还原检查规则', gc: '清理文件', bootstrap: '初始化',
 };
 
 async function copy(text, el) {
@@ -123,6 +123,12 @@ const ICONS = {
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 21c0-3.9 3.1-7 7-7s7 3.1 7 7',
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  lint: 'M4 6h10M4 11h7M4 16h5M13 16l2.5 2.5L21 13',
+  plus: 'M12 5v14M5 12h14',
+  save: 'M5 12.5l4.5 4.5L19 7.5',
+  close: 'M6 6l12 12M18 6L6 18',
+  undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6',
+  download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
 };
 const Icon = ({ name }) => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${ICONS[name]} /></svg>`;
 const Mark = () => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 15.5h6M9 19h3.5"/></svg>`;
@@ -141,7 +147,7 @@ function Toast() {
 }
 
 // 二次确认按钮：第一次点击变成“确认……”，4 秒内再点才执行
-function Confirm({ label, confirm, onConfirm, cls = 'btn danger sm', disabled }) {
+function Confirm({ label, confirm, onConfirm, cls = 'btn danger sm', disabled, title }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -156,7 +162,7 @@ function Confirm({ label, confirm, onConfirm, cls = 'btn danger sm', disabled })
     try { await onConfirm(); } catch (err) { toast(err.message, true); }
     setBusy(false);
   };
-  return html`<button type="button" class=${cls + (armed ? ' armed' : '')} disabled=${busy || disabled} onClick=${click}>${busy ? '处理中…' : armed ? (confirm || '再点一次确认') : label}</button>`;
+  return html`<button type="button" class=${cls + (armed ? ' armed' : '')} disabled=${busy || disabled} title=${title} aria-label=${title} onClick=${click}>${busy ? (title ? label : '处理中…') : armed ? (confirm || '再点一次确认') : label}</button>`;
 }
 
 function Panel({ title, note, children, flush, actions }) {
@@ -714,6 +720,121 @@ function SettingsForm({ s, reload }) {
   </form>`;
 }
 
+// ---------- 检查规则 ----------
+
+const LEVEL = { error: ['错误', 'bad'], warn: ['警告', 'warn'], info: ['建议', 'accent'] };
+const RULE_KIND = { phrases: '词表', pattern: '正则', consistency: '写法一致', emphasis: '加粗数量', builtin: '页面结构' };
+const NEW_RULE = `id: my-rule
+kind: phrases
+level: warn
+lang: zh
+message: 有 {count} 处套话，换成具体的说法
+words:
+  - 示例词
+examples:
+  hit:
+    - 这句话里有示例词
+  pass:
+    - 这句话没有问题
+`;
+
+function IconBtn({ icon, title, ...rest }) {
+  return html`<button type="button" class="btn icon" title=${title} aria-label=${title} ...${rest}><${Icon} name=${icon} /></button>`;
+}
+
+function Lint({ route }) {
+  const [st, reload] = useLoad(() => api('GET', '/lint'), []);
+  const [f, setF] = useState({ q: '', level: '', origin: '' });
+  const id = route.q.get('id') || '', creating = route.q.get('new') === '1';
+  const toggle = async (r) => {
+    try { await api('PATCH', '/lint/rules/' + r.id, { enabled: !r.enabled }); reload(); } catch (e) { toast(e.message, true); reload(); }
+  };
+  const save = (text) => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/yaml' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'lint-rules.yaml'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const match = (r) => (!f.level || r.level === f.level)
+    && (!f.origin || (f.origin === 'changed' ? r.changed && r.origin !== 'custom' : f.origin === 'off' ? !r.enabled : r.origin === f.origin))
+    && (!f.q || (r.id + r.message + r.yaml).toLowerCase().includes(f.q.toLowerCase()));
+  return html`<${Loading} state=${st}>${(d) => {
+    const shown = d.items.filter(match);
+    const cur = d.items.find((r) => r.id === id);
+    return html`<div class="stack">
+      <div class="page-head"><div><h1>检查规则</h1><p>发布前按这些规则检查页面，结果返回给 agent。保存后立即生效。</p></div>
+        <div class="row">${d.overlay && html`<${IconBtn} icon="download" title="下载改动过的规则" onClick=${() => save(d.overlay)} />`}
+          <${IconBtn} icon="plus" title="新建规则" onClick=${() => go('/lint', { new: 1 })} /></div></div>
+      ${d.errors.map((e) => html`<div class="alert bad row"><span class="grow">${e.id} 没有生效：${e.message}</span>
+        ${e.id && html`<${Confirm} label=${html`<${Icon} name="undo" />`} confirm=${html`<${Icon} name="save" />`} title="还原这条规则" onConfirm=${async () => { await api('DELETE', '/lint/rules/' + e.id); reload(); }} />`}</div>`)}
+      <div class=${'lint' + (cur || creating ? ' open' : '')}>
+        <section class="panel">
+          <div class="row lint-filter">
+            <input class="i grow" id="lint-q" type="search" placeholder="搜索规则、词语" aria-label="搜索规则" value=${f.q} onInput=${(e) => setF({ ...f, q: e.target.value })} />
+            <select class="i" id="lint-level" aria-label="级别" value=${f.level} onChange=${(e) => setF({ ...f, level: e.target.value })}>
+              <option value="">全部级别</option>${Object.entries(LEVEL).map(([k, v]) => html`<option value=${k}>${v[0]}</option>`)}</select>
+            <select class="i" id="lint-origin" aria-label="来源" value=${f.origin} onChange=${(e) => setF({ ...f, origin: e.target.value })}>
+              <option value="">全部来源</option><option value="custom">自建</option><option value="changed">改过</option><option value="off">已关闭</option></select>
+          </div>
+          <div class="lint-list">${shown.map((r) => html`<div class=${'lint-row' + (r.id === id ? ' on' : '') + (r.enabled ? '' : ' off')} key=${r.id}>
+            <input type="checkbox" role="switch" class="switch" aria-label=${'启用 ' + r.id} checked=${r.enabled} onChange=${() => toggle(r)} />
+            <a href=${'#/lint?id=' + r.id}><span class="row"><strong class="mono">${r.id}</strong><span class=${'tag ' + LEVEL[r.level][1]}>${LEVEL[r.level][0]}</span>
+              ${r.origin === 'custom' ? html`<span class="tag good">自建</span>` : r.changed && html`<span class="tag">改过</span>`}</span>
+              <span class="muted ellipsis">${r.message}</span></a>
+            <span class="faint nowrap">${RULE_KIND[r.kind]}${r.words ? ' ' + r.words : ''}</span></div>`)}
+            ${shown.length === 0 && html`<div class="empty">没有符合条件的规则。</div>`}</div>
+        </section>
+        ${(cur || creating) && html`<${RuleEditor} key=${creating ? '+' : cur.id + cur.yaml} rule=${creating ? null : cur} reload=${reload} />`}
+      </div>
+    </div>`;
+  }}<//>`;
+}
+
+function RuleEditor({ rule, reload }) {
+  const start = rule ? rule.yaml : NEW_RULE;
+  const [yaml, setYaml] = useState(start);
+  const [text, setText] = useState('');
+  const [res, setRes] = useState({});
+  const [busy, setBusy] = useState(false);
+  // 停止输入片刻后试运行；只采用最后一次的结果
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => api('POST', '/lint/try', { yaml, text }).then((r) => live && setRes(r), (e) => live && setRes({ error: e.message })), 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [yaml, text]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = rule ? await api('PUT', '/lint/rules/' + rule.id, { yaml }) : await api('POST', '/lint/rules', { yaml });
+      toast('规则已保存');
+      if (!rule) go('/lint', { id: r.rule.id });
+      reload();
+    } catch (e) { toast(e.message, true); }
+    setBusy(false);
+  };
+  const reset = async () => {
+    await api('DELETE', '/lint/rules/' + rule.id);
+    if (rule.origin === 'custom') go('/lint');
+    toast(rule.origin === 'custom' ? '规则已删除' : '已恢复默认');
+    reload();
+  };
+  const bad = res.error ? [res.error] : res.examples || [];
+  return html`<section class="panel lint-edit">
+    <header><h2 class="mono">${rule ? rule.id : '新规则'}</h2><div class="row">
+      ${rule && rule.changed && html`<${Confirm} label=${html`<${Icon} name=${rule.origin === 'custom' ? 'trash' : 'undo'} />`} confirm=${html`<${Icon} name="save" />`} cls="btn danger icon"
+        title=${rule.origin === 'custom' ? '删除规则（再点一次确认）' : '恢复默认（再点一次确认）'} onConfirm=${reset} />`}
+      <button type="button" class="btn primary icon" title="保存" aria-label="保存" disabled=${busy || bad.length > 0 || (rule && yaml === start)} onClick=${save}><${Icon} name="save" /></button>
+      <${IconBtn} icon="close" title="关闭" onClick=${() => go('/lint')} /></div></header>
+    <div class="body stack">
+      <textarea class="i" id="lint-yaml" aria-label="规则内容（YAML）" spellcheck="false" rows="18" value=${yaml} onInput=${(e) => setYaml(e.target.value)}></textarea>
+      ${bad.map((e) => html`<div class="alert bad">${e}</div>`)}
+      ${(!rule || rule.kind !== 'builtin') && html`<label class="f"><span>试一段文字</span>
+        <textarea class="i" id="lint-text" rows="4" value=${text} onInput=${(e) => setText(e.target.value)}></textarea></label>
+        ${text && !res.error && res.warnings && (res.warnings.length ? res.warnings.map((w) => html`<div class="alert warn"><div>${w.message}</div>${(w.examples || []).map((x) => html`<div class="mono">${x}</div>`)}</div>`) : html`<div class="alert good">没有命中</div>`)}`}
+    </div>
+  </section>`;
+}
+
 // ---------- 审计日志 ----------
 
 function Audit({ route }) {
@@ -725,7 +846,7 @@ function Audit({ route }) {
     <div class="page-head"><div><h1>审计日志</h1><p>谁在什么时候做了什么。保留条数在设置页调整。</p></div></div>
     <div class="row">
       <select class="i" style="width:auto" id="au-action" aria-label="操作类型" value=${action} onChange=${(e) => set({ action: e.target.value })}>
-        <option value="">全部操作</option><option value="artifact.">Artifact</option><option value="key.">密钥</option><option value="user.">用户</option><option value="login">登录</option><option value="settings">设置</option><option value="gc">清理</option></select>
+        <option value="">全部操作</option><option value="artifact.">Artifact</option><option value="key.">密钥</option><option value="user.">用户</option><option value="login">登录</option><option value="settings">设置</option><option value="lint.">检查规则</option><option value="gc">清理</option></select>
       <select class="i" style="width:auto" id="au-user" aria-label="用户" value=${user} onChange=${(e) => set({ user: e.target.value })}>
         <option value="">全部用户</option>${users.map((u) => html`<option value=${u.id}>${u.name}</option>`)}</select>
     </div>
@@ -779,7 +900,7 @@ function Shell({ me, route, refresh }) {
     ['/', '概览', 'overview'],
     ['/artifacts', 'Artifact', 'artifacts'],
     ['/keys', '密钥', 'keys'],
-    ...(isAdmin ? [['group', '管理'], ['/users', '用户', 'users'], ['/settings', '设置', 'settings'], ['/audit', '审计日志', 'audit']] : []),
+    ...(isAdmin ? [['group', '管理'], ['/users', '用户', 'users'], ['/lint', '检查规则', 'lint'], ['/settings', '设置', 'settings'], ['/audit', '审计日志', 'audit']] : []),
     ['/trash', '回收站', 'trash'],
     ['/account', '账户', 'account'],
   ];
@@ -793,6 +914,7 @@ function Shell({ me, route, refresh }) {
   else if (p === '/account') page = html`<${Account} me=${me} onChange=${refresh} />`;
   else if (isAdmin && p === '/users') page = html`<${Users} me=${me} />`;
   else if (isAdmin && p.startsWith('/users/')) page = html`<${UserDetail} me=${me} id=${p.slice(7)} />`;
+  else if (isAdmin && p === '/lint') page = html`<${Lint} route=${route} />`;
   else if (isAdmin && p === '/settings') page = html`<${Settings} />`;
   else if (isAdmin && p === '/audit') page = html`<${Audit} route=${route} />`;
   else page = html`<div class="empty">没有这个页面。<a href="#/">回到概览</a></div>`;

@@ -203,7 +203,7 @@ impl App {
             lib_exists: &lib_exists,
             decl_limits: limits,
         };
-        let warnings = self.lint.check(&input);
+        let warnings = self.lint().check(&input);
         Ok((input.files, warnings))
     }
 

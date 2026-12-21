@@ -18,6 +18,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sys
 import tarfile
 import time
@@ -25,11 +26,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 SKILL_VERSION = "{{SKILL_VERSION}}"
 DEFAULT_SERVER = "{{SERVER_URL}}"
 CONFIG_DIR = os.path.expanduser(os.environ.get("ARTIFACT_CONFIG_DIR", "~/.config/artifact"))
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 STATE_PATH = os.path.join(CONFIG_DIR, "state.json")
+CURSOR_PATH = os.path.join(CONFIG_DIR, "cursors.json")
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 TEXT_EXT = {
@@ -558,24 +565,88 @@ def cmd_do(a):
     jline(res)
 
 
+def event_line(ev, aid=None):
+    """一行一条，字段之间用制表符，便于 grep、cut。"""
+    args = json.dumps(ev.get("args") or {}, ensure_ascii=False, separators=(",", ":"))
+    if len(args) > 300:
+        args = args[:300] + "…"
+    who = (ev.get("by") or {}).get("name") or "匿名"
+    if ev.get("via") == "agent":
+        who += "(agent)"
+    # 参与者变化的连接名是 _，写成好认的名字
+    conn = "participants" if ev["connection"] == "_" else ev["connection"]
+    cols = [fmt_time(ev["at"]), ev.get("artifact") or aid, "%s.%s" % (conn, ev["action"]), who, args]
+    if ev.get("note"):
+        cols.append("note=" + ev["note"])
+    if ev.get("title"):
+        cols.append("《%s》" % ev["title"])
+    return "\t".join(re.sub(r"[\t\r\n]+", " ", str(c)) for c in cols)
+
+
 def cmd_watch(a):
+    if a.unseen and a.since is not None:
+        die("--unseen 和 --since 只能用一个")
+    server = config()[0]
+    mark = "%s|%s|%s" % (server, a.id or "*", a.reader)
     since = a.since
+    if a.unseen:
+        since = load_json(CURSOR_PATH, {}).get(mark)
+    # 没有指定位置、也没有进度时：持续监听全部 artifact 从现在开始，其余从头读
+    if since is None and (a.id or not a.follow):
+        since = 0
+    base = rt_path(a.id, "/events") if a.id else "/api/v1/events"
+    field = "last_seq" if a.id else "cursor"
+    delay = 1
     while True:
-        wait = 25 if a.follow else 0
+        wait = 50 if a.follow else 0
+        path = base + "?wait=%d" % wait + ("" if since is None else "&since=%d" % since)
         try:
-            res = request("GET", rt_path(a.id, "/events?since=%d&wait=%d" % (since, wait)), timeout=wait + 20)
+            res = request("GET", path, timeout=wait + 20)
+            delay = 1
         except APIError as e:
-            call_error(e)
-        if res.get("gap"):
-            print("提示：序号 %d 之后有事件已被清理，先用 art get 读取当前状态。" % since, file=sys.stderr)
-        for ev in res.get("events", []):
-            jline(ev)
-        since = res.get("last_seq", since)
-        if res.get("more"):
+            if not a.follow or e.status not in (429, 500, 502, 503, 504):
+                call_error(e)
+            print("服务暂时不可用（%d），%d 秒后重试" % (e.status, delay), file=sys.stderr)
+        except (SystemExit, OSError) as e:
+            if not a.follow:
+                raise
+            if isinstance(e, OSError):
+                print("连接中断（%s），%d 秒后重试" % (e, delay), file=sys.stderr)
+        else:
+            if res.get("gap"):
+                print("提示：序号 %d 之后有事件已被清理，先用 art get 读取当前状态。" % since, file=sys.stderr)
+            if res.get("reset"):
+                print("提示：服务端的数据恢复过，可能漏掉了一些事件，需要时用 art get 核对。", file=sys.stderr)
+            for ev in res.get("events", []):
+                if ev.get("via") == "agent" and not a.include_agent:
+                    continue
+                if a.json:
+                    jline(ev)
+                else:
+                    print(event_line(ev, a.id), flush=True)
+            moved = res.get(field, since) != since
+            since = res.get(field, since)
+            if a.unseen and moved:
+                save_cursor(mark, since)
+            if res.get("more"):
+                continue
+            if not a.follow:
+                print("读到 %s" % since, file=sys.stderr)
+                return
             continue
-        if not a.follow:
-            print("最新序号：%d" % since, file=sys.stderr)
-            return
+        time.sleep(delay)
+        delay = min(delay * 2, 60)
+
+
+def save_cursor(mark, value):
+    """只改自己的一项，多个 agent 同时监听时互不覆盖。"""
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(CURSOR_PATH + ".lock", "w") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        marks = load_json(CURSOR_PATH, {})
+        marks[mark] = value
+        save_json(CURSOR_PATH, marks)
 
 
 def cmd_inbox(a):
@@ -780,10 +851,14 @@ def main():
     s.add_argument("--note", help="写进事件的说明，页面上能看到")
     s.set_defaults(fn=cmd_do)
 
-    s = sub.add_parser("watch", help="按序号读取事件，每行一个 JSON")
-    s.add_argument("id")
-    s.add_argument("--since", type=int, default=0)
-    s.add_argument("--follow", action="store_true", help="持续等待新事件")
+    s = sub.add_parser("watch", help="读取页面上的改动：省略 ID 看名下全部 artifact，每行一条，配合 grep 使用")
+    s.add_argument("id", nargs="?")
+    s.add_argument("--since", type=int, help="从这个位置之后读；0 表示现存的全部")
+    s.add_argument("--unseen", action="store_true", help="只输出上次之后的改动，并记住读到哪里")
+    s.add_argument("--as", dest="reader", default="default", metavar="名字", help="与 --unseen 合用：各个 agent 分开记进度")
+    s.add_argument("-f", "--follow", action="store_true", help="持续等待新改动，适合放在后台")
+    s.add_argument("--json", action="store_true", help="每行一个完整的 JSON")
+    s.add_argument("--include-agent", action="store_true", help="也输出 agent 写入的改动，默认只看人在页面上的操作")
     s.set_defaults(fn=cmd_watch)
 
     s = sub.add_parser("inbox", help="列出页面交付给 agent、还没完成的事项")
@@ -815,4 +890,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:  # 下游的 head、grep -m 已经退出
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

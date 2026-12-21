@@ -19,6 +19,7 @@ mod metrics;
 mod model;
 mod pages;
 mod render;
+mod rules;
 mod schema;
 mod skill;
 mod tokens;
@@ -54,7 +55,9 @@ pub struct App {
     pub blobs: blobs::Blobs,
     signer: OnceLock<tokens::Signer>,
     pub limiter: tokens::Limiter,
-    pub lint: lint::Policy,
+    /// 内置规则加覆盖目录；后台保存的规则在 `lint()` 里叠加。
+    pub lint_base: lint::Policy,
+    pub lint_cache: Mutex<Option<(u64, String, Arc<lint::Policy>)>>,
     pub skill: skill::Pack,
     pub hub: connections::Hub,
     pub metrics: metrics::Metrics,
@@ -80,7 +83,7 @@ impl App {
             Some(s) => blobs::Backend::S3(blobs::S3::new(s.clone())?),
             None => blobs::Backend::Local(cfg.data_dir.join("blobs")),
         };
-        let lint = lint::Policy::load(&cfg.lint_rules_dir).map_err(|e| format!("读取检查规则失败：{e}"))?;
+        let lint_base = lint::Policy::load(&cfg.lint_rules_dir).map_err(|e| format!("读取检查规则失败：{e}"))?;
         let cluster = cluster::enabled();
         Ok(Arc::new_cyclic(|me| App {
             signer: OnceLock::new(),
@@ -101,7 +104,8 @@ impl App {
             cfg,
             db,
             data,
-            lint,
+            lint_base,
+            lint_cache: Default::default(),
         }))
     }
 
@@ -150,6 +154,7 @@ fn route(app: &App, req: &Req) -> Result<Resp> {
             ("POST", ["check"]) => key().and_then(|_| api::check(app, req))?,
             ("GET", ["check", "rules"]) => key().map(|_| api::rules(app))?,
             ("GET", ["inbox"]) => c::inbox(app, req, key()?.user.id)?,
+            ("GET", ["events"]) => c::feed(app, req, key()?.user.id)?,
             ("GET", ["artifacts"]) => api::list(app, req, &key()?)?,
             ("POST", ["artifacts"]) => api::create(app, req, &key()?)?,
             ("POST", ["artifacts", id, "join"]) => c::join(app, req, id)?,
@@ -208,6 +213,11 @@ fn route(app: &App, req: &Req) -> Result<Resp> {
             ("DELETE", ["users", id]) => accounts::user_delete(app, id, &session(true)?)?,
             ("GET", ["settings"]) => session(true).and_then(|_| accounts::settings(app))?,
             ("PUT", ["settings"]) => accounts::settings_save(app, req, &session(true)?)?,
+            ("GET", ["lint"]) => session(true).and_then(|_| rules::list(app))?,
+            ("POST", ["lint", "try"]) => session(true).and_then(|_| rules::try_out(app, req))?,
+            ("POST", ["lint", "rules"]) => rules::save(app, req, None, &session(true)?)?,
+            ("PUT" | "PATCH", ["lint", "rules", id]) => rules::save(app, req, Some(id), &session(true)?)?,
+            ("DELETE", ["lint", "rules", id]) => rules::reset(app, id, &session(true)?)?,
             ("GET", ["audit"]) => session(true).and_then(|_| accounts::audit_list(app, req))?,
             ("POST", ["gc"]) => api::gc(app, &session(true)?)?,
             _ => return Err(Error::new(404, "not_found", "没有这个接口")),

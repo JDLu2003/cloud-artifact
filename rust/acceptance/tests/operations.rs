@@ -101,6 +101,54 @@ fn lint_rules_can_be_overridden_by_the_operator() {
     bad.stop();
 }
 
+fn rules_hit(agent: &Client, text: &str) -> Vec<String> {
+    let r = agent.post("/api/v1/check", json!({"files": {"index.html": format!("<title>页</title><p>{text}</p>")}}));
+    r.json()["warnings"].as_array().unwrap().iter().map(|w| w["rule"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn admins_edit_lint_rules_without_a_restart() {
+    let mut s = Server::start();
+    let admin = s.admin();
+    let agent = s.agent();
+    let text = "我们处理单子时要赋能团队，这句话写得足够长，用来触发中文的检查规则。";
+    let hit = |a: &Client, id: &str| rules_hit(a, text).iter().any(|r| r == id);
+    let one = |id: &str| admin.get("/api/admin/lint").json()["items"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned();
+
+    // 新增、修改
+    let yaml = "id: site-term\nkind: pattern\nscope: text\nlevel: warn\nmessage: 用工单\npatterns:\n  - regex: 单子\nexamples:\n  hit: [处理单子]\n";
+    assert_eq!(admin.post("/api/admin/lint/rules", json!({"yaml": yaml})).status, 200);
+    assert!(hit(&agent, "site-term"));
+    assert_eq!(admin.post("/api/admin/lint/rules", json!({"yaml": yaml})).status, 409);
+    assert_eq!(admin.put("/api/admin/lint/rules/site-term", json!({"yaml": yaml.replace("单子", "表单")})).status, 200);
+    assert!(!hit(&agent, "site-term"));
+
+    // 写错的内容不会保存
+    for bad in [yaml.replace("regex: 单子", "regex: '('"), yaml.replace("处理单子", "处理工单"), yaml.replace("level: warn", "levle: warn"), "- x".into()] {
+        assert_eq!(admin.put("/api/admin/lint/rules/site-term", json!({"yaml": bad})).status, 400, "{bad}");
+    }
+    let r = admin.post("/api/admin/lint/try", json!({"yaml": yaml, "text": "一张单子"})).json();
+    assert_eq!(r["warnings"][0]["rule"], "site-term");
+
+    // 默认规则：关闭，重启后仍关闭，打开后不留下改动
+    assert!(hit(&agent, "zh-buzzword"));
+    assert_eq!(admin.patch("/api/admin/lint/rules/zh-buzzword", json!({"enabled": false})).status, 200);
+    assert!(!hit(&agent, "zh-buzzword"));
+    s.restart();
+    assert!(!hit(&agent, "zh-buzzword"));
+    assert_eq!(one("zh-buzzword").unwrap()["changed"], true);
+    assert_eq!(admin.patch("/api/admin/lint/rules/zh-buzzword", json!({"enabled": true})).status, 200);
+    assert!(hit(&agent, "zh-buzzword"));
+    assert_eq!(one("zh-buzzword").unwrap()["changed"], false);
+
+    // 删除自建的规则；没改过的默认规则没有可还原的
+    assert_eq!(admin.delete("/api/admin/lint/rules/site-term").status, 200);
+    assert!(one("site-term").is_none());
+    assert_eq!(admin.delete("/api/admin/lint/rules/zh-buzzword").status, 404);
+
+    assert_eq!(s.user("lintuser").get("/api/admin/lint").status, 403, "只有管理员能管理规则");
+}
+
 #[test]
 fn the_skill_is_served_with_this_servers_address() {
     let s = Server::start();

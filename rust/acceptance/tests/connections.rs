@@ -203,6 +203,76 @@ fn events_can_be_followed_and_waited_for() {
     assert!(ev["events"].as_array().unwrap().is_empty());
 }
 
+/// 用技能脚本读取事件，返回标准输出的各行。
+fn watch(s: &Server, key: &Client, home: &std::path::Path, args: &[&str]) -> Vec<String> {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skill/artifact/scripts/artifact.py");
+    let o = std::process::Command::new("python3")
+        .arg(script)
+        .arg("watch")
+        .args(args)
+        .envs([("ARTIFACT_SERVER", s.url.as_str()), ("ARTIFACT_API_KEY", key.key()), ("ARTIFACT_NO_PROXY", "1")])
+        .env("ARTIFACT_CONFIG_DIR", home)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect()
+}
+
+#[test]
+fn one_feed_covers_all_my_artifacts_and_nobody_elses() {
+    let s = Server::start();
+    let page = s.user("feeder");
+    let agent = s.key_for(&page);
+    let decl = json!({"connections": {"tasks": "store"}});
+    let (a, b) = (publish_with(&agent, "unlisted", decl.clone()), publish_with(&agent, "unlisted", decl.clone()));
+    let other = s.agent();
+    let c = publish_with(&other, "unlisted", decl);
+
+    let feed = |q: &str| agent.get(&format!("/api/v1/events{q}")).json();
+    let start = feed("")["cursor"].as_i64().unwrap();
+    act(&page, &a, "tasks", "add", json!({"title": "甲"}));
+    act(&other, &c, "tasks", "add", json!({"title": "别人的"}));
+    act(&page, &b, "tasks", "add", json!({"title": "乙"}));
+    act(&agent, &b, "tasks", "add", json!({"title": "agent 写的"}));
+
+    let r = feed(&format!("?since={start}"));
+    let got: Vec<_> = r["events"].as_array().unwrap().iter().map(|e| e["artifact"].as_str().unwrap().to_string()).collect();
+    assert_eq!(got, [a.clone(), b.clone(), b.clone()]);
+    // 分页续读不重不漏
+    let p1 = feed(&format!("?since={start}&limit=1"));
+    assert_eq!(p1["more"], true);
+    let p2 = feed(&format!("?since={}", p1["cursor"]));
+    assert_eq!(p2["events"].as_array().unwrap().len(), 2);
+    assert_eq!(feed("?since=999999")["reset"], true);
+    assert_eq!(s.anon().get("/api/v1/events?since=0").status, 401);
+
+    // 等待中的请求在页面写入后立即返回
+    let (writer, id) = (page.clone(), a.clone());
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        act(&writer, &id, "tasks", "add", json!({"title": "丙"}));
+    });
+    let begun = std::time::Instant::now();
+    let r = feed(&format!("?since={}&wait=20", p2["cursor"]));
+    t.join().unwrap();
+    assert_eq!(r["events"].as_array().unwrap().len(), 1);
+    assert!(begun.elapsed().as_secs() < 10);
+
+    // 脚本：每行一条，默认不含 agent 的写入；进度按名字分开记
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| watch(&s, &agent, home.path(), args);
+    let all = run(&[]);
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert!(all[0].contains(&a) && all[0].contains("tasks.add") && all[0].contains("甲"));
+    assert_eq!(run(&["--include-agent"]).len(), 4);
+    assert_eq!(run(&["--unseen"]).len(), 3);
+    assert_eq!(run(&["--unseen"]).len(), 0);
+    assert_eq!(run(&["--unseen", "--as", "二号"]).len(), 3);
+    act(&page, &b, "tasks", "add", json!({"title": "第一行\n第二行"}));
+    assert_eq!(run(&["--unseen"]).len(), 1);
+    assert_eq!(run(&[&b, "--unseen"]).len(), 2, "单个 artifact 的进度另外记");
+}
+
 #[test]
 fn owner_hands_items_to_the_agent_through_the_inbox() {
     let s = Server::start();

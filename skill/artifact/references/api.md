@@ -147,6 +147,7 @@ curl -sS -X POST "$S/api/v1/artifacts" -H "Authorization: Bearer $K" \
 | `GET /api/v1/artifacts/{id}/connections/{name}` | 当前状态 `{"items":[…],"seq":N}`；`name` 为 `me` 时返回你的身份 |
 | `POST /api/v1/artifacts/{id}/connections/{name}/{action}` `{"args":{…},"note":"说明"}` | 执行动作，返回 `{"seq":N,"result":{…}}` |
 | `GET /api/v1/artifacts/{id}/events?since=N&wait=25` | 序号大于 N 的事件；`wait`（≤55 秒）为没有新事件时等待的时间。返回 `{"events","last_seq","more","gap"}`，`gap` 为 true 表示中间的事件已被清理，先重新读取状态 |
+| `GET /api/v1/events?since=N&wait=25&limit=200` | 你名下全部 artifact 的事件，按发生顺序，每条比上一行多 `artifact`、`title`、`url`、`cursor`。返回 `{"events","cursor","more"}`，下次把 `cursor` 作为 `since`；省略 `since` 只返回当前的 `cursor`。`reset` 为 true 表示服务端数据恢复过，从返回的 `cursor` 接着读 |
 | `GET /api/v1/inbox?wait=25` | 你名下所有 artifact 里未完成的交付，每项带 `done` 字段（完成时运行的命令） |
 | `GET /api/v1/artifacts/{id}/participants` | 参与者和邀请链接（仅所有者） |
 | `POST /api/v1/artifacts/{id}/participants` | `{"user":"用户名","role":"member"}` 加账号；`{"guest":true,"name":"可选"}` 生成邀请链接 |

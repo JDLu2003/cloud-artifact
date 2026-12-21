@@ -134,7 +134,7 @@ pub fn check(app: &App, req: &Req) -> Result<Resp> {
 }
 
 pub fn rules(app: &App) -> Resp {
-    Resp::ok(json!({"rules": app.lint.rules()}))
+    Resp::ok(json!({"rules": app.lint().rules()}))
 }
 
 pub fn list(app: &App, req: &Req, p: &Principal) -> Result<Resp> {

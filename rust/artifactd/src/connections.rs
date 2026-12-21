@@ -92,6 +92,31 @@ pub struct Event {
 row_struct!(Event { seq, conn, action, args, result, by_id, by_name, via, note, ts });
 const EVENT_SELECT: &str = "SELECT seq, conn, action, args, result, by_id, by_name, via, note, ts FROM events";
 
+/// 汇总读取时的事件，带上所在的 artifact 和运行库里的编号。
+#[derive(Default)]
+struct FeedEvent {
+    id: i64,
+    artifact_id: String,
+    seq: i64,
+    conn: String,
+    action: String,
+    args: String,
+    result: String,
+    by_id: String,
+    by_name: String,
+    via: String,
+    note: String,
+    ts: i64,
+}
+row_struct!(FeedEvent { id, artifact_id, seq, conn, action, args, result, by_id, by_name, via, note, ts });
+
+impl FeedEvent {
+    fn event(self) -> Event {
+        let FeedEvent { seq, conn, action, args, result, by_id, by_name, via, note, ts, .. } = self;
+        Event { seq, conn, action, args, result, by_id, by_name, via, note, ts }
+    }
+}
+
 impl Event {
     fn json(&self) -> Value {
         let raw = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(json!({}));
@@ -846,6 +871,67 @@ pub fn join(app: &App, req: &Req, id: &str) -> Result<Resp> {
 // ---------- agent 的收件箱 ----------
 
 /// 调用者名下所有 artifact 里未完成的交付事项；wait>0 时没有就等待新的交付。
+/// 名下全部 artifact 的事件，按发生顺序。`cursor` 是运行库里的事件编号，跨 artifact 递增；
+/// 省略 `since` 时只返回当前游标，不返回历史。谁看过什么由调用方自己记，服务端不保存阅读进度。
+pub fn feed(app: &App, req: &Req, uid: i64) -> Result<Resp> {
+    let newest = |app: &App| app.data.val::<i64>("SELECT COALESCE(MAX(id),0) FROM events", &[]);
+    let top = newest(app)?;
+    let since = match req.q("since") {
+        "" => return Ok(Resp::ok(json!({"events": [], "cursor": top, "more": false}))),
+        s => s.parse::<i64>().map_err(|_| bad_request("since 应为数字"))?,
+    };
+    // 运行库从备份恢复后编号可能变小，此时从现有的最后一条接着读
+    if since > top {
+        return Ok(Resp::ok(json!({"events": [], "cursor": top, "more": false, "reset": true})));
+    }
+    let limit = match req.q("limit").parse::<i64>() {
+        Ok(n @ 1..=1000) => n,
+        _ => 200,
+    };
+    let deadline = Instant::now() + Duration::from_secs(wait_secs(req));
+    let mut seen = app.hub.now();
+    loop {
+        let top = newest(app)?;
+        let arts: HashMap<String, String> = app
+            .db
+            .rows::<(String, String)>("SELECT id, title FROM artifacts WHERE owner_id=? AND deleted_at IS NULL", &p![uid])?
+            .into_iter()
+            .collect();
+        let ids: Vec<&String> = arts.keys().collect();
+        let mut evs: Vec<FeedEvent> = vec![];
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut args = p![since, top];
+            args.extend(chunk.iter().map(|s| crate::db::Val::from(s.as_str())));
+            args.extend(p![limit]);
+            evs.extend(app.data.rows::<FeedEvent>(
+                &format!("SELECT id, artifact_id, seq, conn, action, args, result, by_id, by_name, via, note, ts FROM events WHERE id>? AND id<=? AND artifact_id IN ({marks}) ORDER BY id LIMIT ?"),
+                &args,
+            )?);
+        }
+        evs.sort_by_key(|e| e.id);
+        let more = evs.len() as i64 >= limit;
+        evs.truncate(limit as usize);
+        if !evs.is_empty() || Instant::now() >= deadline || app.stopping() {
+            let cursor = if more { evs.last().map_or(top, |e| e.id) } else { top.max(since) };
+            let out: Vec<Value> = evs
+                .into_iter()
+                .map(|f| {
+                    let (id, aid) = (f.id, f.artifact_id.clone());
+                    let mut v = f.event().json();
+                    v["cursor"] = id.into();
+                    v["title"] = arts[&aid].clone().into();
+                    v["url"] = app.view_url(&aid).into();
+                    v["artifact"] = aid.into();
+                    v
+                })
+                .collect();
+            return Ok(Resp::ok(json!({"events": out, "cursor": cursor, "more": more})));
+        }
+        seen = app.hub.wait(seen, deadline - Instant::now());
+    }
+}
+
 pub fn inbox(app: &App, req: &Req, uid: i64) -> Result<Resp> {
     let deadline = Instant::now() + Duration::from_secs(wait_secs(req));
     let mut seen = app.hub.now();

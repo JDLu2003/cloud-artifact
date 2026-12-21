@@ -207,6 +207,26 @@ const KNOWN_FIELDS: &[&str] = &[
     "remove_words",
 ];
 
+/// 后台保存的规则的来源名。
+pub const ADMIN_SOURCE: &str = "后台";
+
+/// 读取一份规则文件里的规则列表。
+fn parse_rules(file: &str, src: &str) -> Result<Vec<Value>, String> {
+    if src.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let doc: Value = serde_saphyr::from_str(src).map_err(|e| format!("{file}：{e}"))?;
+    let Value::Object(mut top) = doc else { return Err(format!("{file}：顶层应当是 rules: [...]")) };
+    if let Some(k) = top.keys().find(|k| *k != "rules") {
+        return Err(format!("{file}：不认识的字段 {k}"));
+    }
+    match top.remove("rules") {
+        Some(Value::Array(rules)) => Ok(rules),
+        None | Some(Value::Null) => Ok(vec![]),
+        _ => Err(format!("{file}：rules 应当是列表")),
+    }
+}
+
 impl Policy {
     /// 内置规则，再按文件名顺序叠加 `dir` 下的 YAML（为空时只用内置规则）。
     pub fn load(dir: &str) -> Result<Policy, String> {
@@ -234,71 +254,87 @@ impl Policy {
                 p.add(&f.display().to_string(), &src, true)?;
             }
         }
-        for r in &mut p.rules {
-            r.compile().map_err(|e| format!("{}：规则 {}：{e}", r.source, r.id))?;
-        }
         Ok(p)
     }
 
-    fn get(&self, id: &str) -> Option<&Rule> {
+    /// 在这组规则上叠加管理后台保存的规则（与覆盖目录的文件同一格式）。
+    /// 逐条应用：出错的一条不生效并报告原因，其余照常生效，服务不会因此停止检查。
+    pub fn layered(&self, overlay: &str) -> (Policy, Vec<(String, String)>) {
+        let mut p = self.clone();
+        let nodes = match parse_rules(ADMIN_SOURCE, overlay) {
+            Ok(n) => n,
+            Err(e) => return (p, vec![(String::new(), e)]),
+        };
+        let mut errs = vec![];
+        for (i, node) in nodes.into_iter().enumerate() {
+            let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if let Err(e) = p.add_node(ADMIN_SOURCE, i, node, true) {
+                errs.push((id, e));
+            }
+        }
+        (p, errs)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Rule> {
         self.rules.iter().find(|r| r.id == id)
     }
 
     fn add(&mut self, file: &str, src: &str, overriding: bool) -> Result<(), String> {
-        let doc: Value = serde_saphyr::from_str(src).map_err(|e| format!("{file}：{e}"))?;
-        let Value::Object(mut top) = doc else { return Err(format!("{file}：顶层应当是 rules: [...]")) };
-        if let Some(k) = top.keys().find(|k| *k != "rules") {
-            return Err(format!("{file}：不认识的字段 {k}"));
+        for (i, node) in parse_rules(file, src)?.into_iter().enumerate() {
+            self.add_node(file, i, node, overriding)?;
         }
-        let Some(Value::Array(rules)) = top.remove("rules") else { return Ok(()) };
-        for (i, node) in rules.into_iter().enumerate() {
-            let Value::Object(node) = node else { return Err(format!("{file} 第 {} 条：规则应当是对象", i + 1)) };
-            let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if id.is_empty() {
-                return Err(format!("{file} 第 {} 条：规则缺少 id", i + 1));
-            }
-            if let Some(k) = node.keys().find(|k| !KNOWN_FIELDS.contains(&k.as_str())) {
-                return Err(format!("{file}：规则 {id}：不认识的字段 {k}"));
-            }
-            let old = self.rules.iter().position(|r| r.id == id);
-            if old.is_some() && !overriding {
-                return Err(format!("{file}：规则 {id} 重复定义"));
-            }
-            let mut merged: Map<String, Value> = match old {
-                Some(i) => match serde_json::to_value(&self.rules[i]).unwrap() {
-                    Value::Object(mut m) => {
-                        for k in ["source", "enabled"] {
-                            m.remove(k);
-                        }
-                        if let Some(e) = self.rules[i].enabled {
-                            m.insert("enabled".into(), e.into());
-                        }
-                        m
+        Ok(())
+    }
+
+    /// 加入一条规则；`id` 已存在且允许覆盖时，只替换写出来的字段。规则先编译，成功后才替换旧的。
+    fn add_node(&mut self, file: &str, i: usize, node: Value, overriding: bool) -> Result<(), String> {
+        let Value::Object(node) = node else { return Err(format!("{file} 第 {} 条：规则应当是对象", i + 1)) };
+        let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            return Err(format!("{file} 第 {} 条：规则缺少 id", i + 1));
+        }
+        if let Some(k) = node.keys().find(|k| !KNOWN_FIELDS.contains(&k.as_str())) {
+            return Err(format!("{file}：规则 {id}：不认识的字段 {k}"));
+        }
+        let old = self.rules.iter().position(|r| r.id == id);
+        if old.is_some() && !overriding {
+            return Err(format!("{file}：规则 {id} 重复定义"));
+        }
+        let mut merged: Map<String, Value> = match old {
+            Some(i) => match serde_json::to_value(&self.rules[i]).unwrap() {
+                Value::Object(mut m) => {
+                    for k in ["source", "enabled"] {
+                        m.remove(k);
                     }
-                    _ => unreachable!(),
-                },
-                None => Map::new(),
-            };
-            merged.extend(node);
-            let mut r: Rule = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("{file}：规则 {id}：{e}"))?;
-            if let Some(i) = old {
-                if r.kind != self.rules[i].kind {
-                    return Err(format!("{file}：规则 {id} 不能改 kind"));
+                    if let Some(e) = self.rules[i].enabled {
+                        m.insert("enabled".into(), e.into());
+                    }
+                    m
                 }
-            } else if r.kind == "builtin" && !BUILTIN.contains(&id.as_str()) {
-                return Err(format!("{file}：没有名为 {id} 的内置检查"));
+                _ => unreachable!(),
+            },
+            None => Map::new(),
+        };
+        merged.extend(node);
+        let mut r: Rule = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("{file}：规则 {id}：{e}"))?;
+        if let Some(i) = old {
+            if r.kind != self.rules[i].kind {
+                return Err(format!("{file}：规则 {id} 不能改 kind"));
             }
-            let mut words = std::mem::take(&mut r.words);
-            words.extend(std::mem::take(&mut r.add_words));
-            let drop: HashSet<String> = std::mem::take(&mut r.remove_words).into_iter().collect();
-            let mut seen = HashSet::new();
-            r.words = words.into_iter().filter(|w| !drop.contains(w) && seen.insert(w.clone())).collect();
-            r.source = file.to_string();
-            r.validate().map_err(|e| format!("{file}：规则 {id}：{e}"))?;
-            match old {
-                Some(i) => self.rules[i] = r,
-                None => self.rules.push(r),
-            }
+        } else if r.kind == "builtin" && !BUILTIN.contains(&id.as_str()) {
+            return Err(format!("{file}：没有名为 {id} 的内置检查"));
+        }
+        let mut words = std::mem::take(&mut r.words);
+        words.extend(std::mem::take(&mut r.add_words));
+        let drop: HashSet<String> = std::mem::take(&mut r.remove_words).into_iter().collect();
+        let mut seen = HashSet::new();
+        r.words = words.into_iter().filter(|w| !drop.contains(w) && seen.insert(w.clone())).collect();
+        r.source = file.to_string();
+        r.validate().map_err(|e| format!("{file}：规则 {id}：{e}"))?;
+        r.compile().map_err(|e| format!("{file}：规则 {id}：{e}"))?;
+        match old {
+            Some(i) => self.rules[i] = r,
+            None => self.rules.push(r),
         }
         Ok(())
     }
@@ -313,6 +349,104 @@ impl Policy {
         let r = self.get(id).expect("未定义的内置规则");
         if r.on { vec![r.warning(file, count, examples, &r.message, vars)] } else { vec![] }
     }
+}
+
+// ---------- 后台编辑 ----------
+
+/// 规则的全部生效字段，作为编辑时的初稿；关闭的规则带 `enabled: false`。
+pub fn rule_doc(r: &Rule) -> Map<String, Value> {
+    let Ok(Value::Object(mut m)) = serde_json::to_value(r) else { return Map::new() };
+    m.remove("source");
+    m.remove("enabled");
+    if !r.on {
+        m.insert("enabled".into(), false.into());
+    }
+    if m.get("examples") == Some(&Value::Object(Map::new())) {
+        m.remove("examples");
+    }
+    m
+}
+
+pub fn to_yaml(v: &Value) -> String {
+    serde_saphyr::to_string(v).unwrap_or_default()
+}
+
+fn same_value(a: &Value, b: &Value) -> bool {
+    a == b || matches!((a.as_f64(), b.as_f64()), (Some(x), Some(y)) if x == y)
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(|v| v.as_array()).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect()
+}
+
+/// 把编辑后的完整规则化成覆盖条目：只保留与 `base` 不同的字段，词表写成增删，
+/// 这样默认规则以后更新时，没改过的部分仍会跟着更新。没有差别时只剩 `id`。
+pub fn diff_node(base: Option<&Rule>, mut edited: Map<String, Value>) -> Map<String, Value> {
+    if edited.get("enabled") == Some(&Value::Bool(true)) {
+        edited.remove("enabled");
+    }
+    let Some(base) = base else { return edited };
+    let mut base_doc = rule_doc(base);
+    let mut out = Map::new();
+    out.insert("id".into(), base.id.clone().into());
+
+    let mut words = strings(edited.get("words"));
+    words.extend(strings(edited.remove("add_words").as_ref()));
+    let drop = strings(edited.remove("remove_words").as_ref());
+    words.retain(|w| !drop.contains(w));
+    let add: Vec<_> = words.iter().filter(|w| !base.words.contains(w)).cloned().collect();
+    let del: Vec<_> = base.words.iter().filter(|w| !words.contains(w)).cloned().collect();
+    for (k, v) in [("add_words", add), ("remove_words", del)] {
+        if !v.is_empty() {
+            out.insert(k.into(), v.into());
+        }
+    }
+    base_doc.remove("words");
+    edited.remove("words");
+    // 关闭过的规则重新打开时要写出 enabled: true
+    if base_doc.remove("enabled").is_some() && !edited.contains_key("enabled") {
+        out.insert("enabled".into(), true.into());
+    }
+    for (k, v) in &edited {
+        if k != "id" && !base_doc.get(k).is_some_and(|b| same_value(b, v)) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    // 编辑时删掉的字段写成空值，否则会沿用默认值
+    for (k, b) in &base_doc {
+        if !edited.contains_key(k) {
+            let empty = match b {
+                Value::String(_) => "".into(),
+                Value::Array(_) => Value::Array(vec![]),
+                Value::Object(_) => Value::Object(Map::new()),
+                Value::Number(_) => 0.into(),
+                _ => Value::Null,
+            };
+            out.insert(k.clone(), empty);
+        }
+    }
+    out
+}
+
+/// 用一段文字试运行一条规则，不看语言门槛；以 `#` 开头的行当作标题。
+pub fn try_rule(r: &Rule, text: &str) -> Vec<Warning> {
+    let heads: Vec<String> = text.lines().filter(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).collect();
+    Prose::new(text, &heads, 0).eval(r, "")
+}
+
+/// 规则自带例句里与预期不符的，每条一句说明。
+pub fn example_failures(r: &Rule) -> Vec<String> {
+    if r.kind == "builtin" || r.kind == "emphasis" {
+        return vec![];
+    }
+    let run = |ex: &str| {
+        let heads: Vec<String> = ex.split('\n').map(String::from).collect();
+        let d = if r.scope == "heading" { Prose::new("", &heads, 0) } else { Prose::new(ex, &[], 0) };
+        !d.eval(r, "").is_empty()
+    };
+    let miss = r.examples.hit.iter().filter(|e| !run(e)).map(|e| format!("应当命中却没有命中：{e}"));
+    let wrong = r.examples.pass.iter().filter(|e| run(e)).map(|e| format!("不应命中却命中了：{e}"));
+    miss.chain(wrong).collect()
 }
 
 // ---------- 输入与汇总 ----------
@@ -788,4 +922,72 @@ fn big_data_uri(text: &str, limit: usize) -> bool {
     text.split(";base64,").skip(1).any(|rest| {
         rest.bytes().take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c)).count() >= limit
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(r: &Rule) -> Map<String, Value> {
+        rule_doc(r)
+    }
+
+    #[test]
+    fn default_examples_hold() {
+        for r in Policy::load("").unwrap().rules() {
+            assert_eq!(example_failures(r), Vec::<String>::new(), "{}", r.id);
+        }
+    }
+
+    #[test]
+    fn unchanged_edit_leaves_no_override() {
+        for r in Policy::load("").unwrap().rules() {
+            // 经过一次 YAML 往返，和后台编辑器里的内容一致
+            let back: Value = serde_saphyr::from_str(&to_yaml(&Value::Object(doc(r)))).unwrap();
+            let node = diff_node(Some(r), back.as_object().unwrap().clone());
+            assert_eq!(node.keys().collect::<Vec<_>>(), ["id"], "{}", r.id);
+        }
+    }
+
+    #[test]
+    fn edits_store_only_differences_and_reapply() {
+        let base = Policy::load("").unwrap();
+        let r = base.get("zh-buzzword").unwrap();
+        let mut d = doc(r);
+        let mut words = strings(d.get("words"));
+        words.retain(|w| w != "赋能");
+        words.push("生态位".into());
+        d.insert("words".into(), words.into());
+        d.insert("level".into(), "info".into());
+        d.insert("enabled".into(), false.into());
+        let node = diff_node(Some(r), d);
+        assert_eq!(node["add_words"], serde_json::json!(["生态位"]));
+        assert_eq!(node["remove_words"], serde_json::json!(["赋能"]));
+        assert!(!node.contains_key("message"));
+
+        let overlay = to_yaml(&serde_json::json!({"rules": [node, {"id": "broken", "kind": "pattern"}]}));
+        let (p, errs) = base.layered(&overlay);
+        assert_eq!(errs.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["broken"]);
+        let r = p.get("zh-buzzword").unwrap();
+        assert!(!r.on && r.level == "info" && r.words.contains(&"生态位".to_string()) && !r.words.contains(&"赋能".to_string()));
+        assert_eq!(r.source, ADMIN_SOURCE);
+
+        // 重新打开、去掉一个字段
+        let mut d = doc(r);
+        d.remove("enabled");
+        d.remove("max_examples");
+        let node = diff_node(Some(r), d);
+        assert_eq!(node["enabled"], true);
+    }
+
+    #[test]
+    fn custom_rule_is_checked_against_its_examples() {
+        let (p, errs) = Policy::load("").unwrap().layered(
+            "rules:\n  - id: site-term\n    kind: pattern\n    scope: text\n    level: warn\n    message: 用“工单”\n    patterns: [{regex: 单子}]\n    examples: {hit: [处理单子, 处理工单]}\n",
+        );
+        assert!(errs.is_empty(), "{errs:?}");
+        let r = p.get("site-term").unwrap();
+        assert_eq!(example_failures(r), ["应当命中却没有命中：处理工单"]);
+        assert_eq!(try_rule(r, "昨天的单子处理完了").len(), 1);
+    }
 }

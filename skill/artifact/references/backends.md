@@ -121,7 +121,7 @@ art.link('screen.html', { bare: true }); // 在查看页里打开包内另一个
 art describe <ID>                          连接、动作、你的权限，以及可直接运行的命令
 art get <ID> <连接>                        当前状态（JSON）
 art do <ID> <连接>.<动作> 'JSON' --note 说明   执行动作，说明会写进事件
-art watch <ID> --since <序号> [--follow]    按序号读取事件，每行一个 JSON
+art watch [<ID>] [-f] [--unseen]           页面上的改动，每行一条；省略 ID 看名下全部 artifact
 art inbox [--wait 55]                      你名下所有 artifact 里等待处理的交付
 ```
 
@@ -132,6 +132,27 @@ agent 的写入和页面上的操作一样实时出现在所有人的页面里�
 1. `art inbox --wait 55` 取到事项：`text` 是所有者写的要求，`refs` 指向相关记录，`artifact` 是所在页面。
 2. 用 `art get` 读相关记录，完成工作：修改记录（`art do`），或修改页面后重新发布。
 3. `art do <ID> inbox.done '{"id":<事项编号>,"reply":"做了什么"}'`。回复会显示在页面的 `<art-inbox>` 里。
+
+**监听改动**。`art watch` 每行的字段用制表符分开：时间、artifact、`连接.动作`、操作者、参数（过长时截断）、说明、标题。
+
+```
+2026-12-21 14:03	hCCKz8Cnrm	comments.add	小王	{"text":"第二段有错别字"}	《周报》
+```
+
+| 想看什么 | 命令 |
+|---|---|
+| 现存的全部改动 | `art watch` |
+| 上次之后的改动，看完就退出 | `art watch --unseen --as 周报` |
+| 后台持续等待，接着上次的位置 | `art watch -f --unseen --as 周报` |
+| 只看某个 artifact 的某类改动 | `art watch -f <ID> \| grep --line-buffered 'comments\.'` |
+| 完整内容，交给程序处理 | `art watch --json` |
+
+- 筛选交给 `grep`。放在管道中间时要加 `--line-buffered`，否则改动会积在缓冲区里迟迟不出来。
+- 读到哪里记在本机的 `~/.config/artifact/cursors.json`，按 `--as` 的名字分开。输出过就算看过，被 `grep` 滤掉的也算；要重看时用 `--since 0`。
+- 第一次用 `-f --unseen` 监听全部 artifact 时，从启动那一刻开始，不输出以前的改动。
+- 默认不输出 agent 写入的改动，避免被自己的操作触发；要看时加 `--include-agent`。
+- 断线和服务重启时自动重连，提示写在标准错误里。
+- 每个 artifact 只保留最近的若干条事件（默认 5000），太久没读会有缺口。以 `art get` 读到的状态为准。
 
 用户只是让你“看看页面上大家填了什么”时，用 `art get` 读一次即可，不用等事件。
 

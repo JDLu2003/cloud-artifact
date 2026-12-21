@@ -243,7 +243,7 @@ pub fn writer_only(req: &Req) -> bool {
 }
 
 pub fn runtime_path(p: &str) -> bool {
-    if p == "/api/v1/inbox" {
+    if p == "/api/v1/inbox" || p == "/api/v1/events" {
         return true;
     }
     let Some(rest) = p.strip_prefix("/api/v1/artifacts/") else { return false };

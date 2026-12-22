@@ -57,6 +57,57 @@ fn describe_lists_connections_actions_and_my_rights() {
 }
 
 #[test]
+fn describe_shows_what_the_author_wrote_about_a_connection() {
+    let s = Server::start();
+    let agent = s.agent();
+    let about = "需求审批。key 是需求代号，decision 为 yes 或 no";
+    let id = publish_with(&agent, "unlisted", json!({"connections": {"approvals": {"use": "store", "about": about}, "tasks": "store"}}));
+    let d = agent.get(&format!("/api/v1/artifacts/{id}/connections")).json();
+    let find = |n: &str| d["connections"].as_array().unwrap().iter().find(|c| c["name"] == n).unwrap().clone();
+    assert_eq!(find("approvals")["about"], about);
+    assert!(find("tasks").get("about").is_none(), "没写说明时输出不变");
+    let out = run_skill(&s, &agent, &["describe", &id]);
+    assert_eq!(out.matches(&format!("说明：{about}")).count(), 1, "{out}");
+
+    for bad in [json!(3), json!("长".repeat(501))] {
+        let decl = json!({"connections": {"a": {"use": "store", "about": bad}}});
+        let r = agent.post("/api/v1/artifacts", json!({"files": {"index.html": PAGE, "artifact.json": decl.to_string()}}));
+        assert!(r.status == 400 || r.status == 422, "{}", r.text());
+        assert!(r.text().contains("about"));
+    }
+}
+
+/// 说明书里的做法：只关心过程时反复写同一个 key，记录只有一条，每次写入仍有事件。
+#[test]
+fn writing_one_key_repeatedly_keeps_one_record_and_every_event() {
+    let s = Server::start();
+    let agent = s.agent();
+    let id = publish_with(&agent, "unlisted", json!({"connections": {"clicks": {"use": "store", "limit": 1}}}));
+    for x in 1..=5 {
+        act(&agent, &id, "clicks", "set", json!({"key": "last", "x": x}));
+    }
+    let list = items(&agent, &id, "clicks");
+    assert_eq!((list.len(), list[0]["x"].as_i64()), (1, Some(5)));
+    let out = run_skill(&s, &agent, &["watch", &id, "--include-agent"]);
+    assert_eq!(out.lines().filter(|l| l.contains("clicks.set")).count(), 5, "{out}");
+}
+
+/// 运行技能脚本，返回标准输出。
+fn run_skill(s: &Server, key: &Client, args: &[&str]) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let o = std::process::Command::new("python3")
+        .arg("-B")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../skill/artifact/scripts/artifact.py"))
+        .args(args)
+        .envs([("ARTIFACT_SERVER", s.url.as_str()), ("ARTIFACT_API_KEY", key.key()), ("ARTIFACT_NO_PROXY", "1")])
+        .env("ARTIFACT_CONFIG_DIR", home.path())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
 fn store_records_carry_author_and_follow_roles() {
     let s = Server::start();
     let owner = s.agent();

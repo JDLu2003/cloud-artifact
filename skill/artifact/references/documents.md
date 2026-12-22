@@ -14,7 +14,7 @@
 
 开启段落评论分两步：
 
-1. 在 `index.md` 的前置元数据里写评论存放的连接名：
+1. 在 `index.md` 的前置元数据里写评论存放的 connection 名：
 
    ```markdown
    ---
@@ -23,7 +23,7 @@
    ---
    ```
 
-2. 在 `artifact.json` 里声明这个连接，后端用 `store`，权限按用户的要求写进 `do`：
+2. 在 `artifact.json` 里声明这个 connection，类型用 `store`，权限按用户的要求写进 `do`：
 
    ```json
    {"connections": {"notes": {"use": "store", "do": {"add": "guest", "remove": "author"}}}}

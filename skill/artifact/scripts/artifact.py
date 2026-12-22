@@ -548,6 +548,8 @@ def cmd_describe(a):
     print("事件序号：%d（art watch %s --since %d 续读）" % (d["last_seq"], art["id"], d["last_seq"]))
     for c in d["connections"]:
         print("\n%s ← %s：%s" % (c["name"], c["use"], c["doc"]))
+        if c.get("about"):
+            print("  说明：%s" % re.sub(r"\s+", " ", c["about"]))
         if c.get("state"):
             print("  状态：%s" % c["state"])
         if not c.get("can_read"):

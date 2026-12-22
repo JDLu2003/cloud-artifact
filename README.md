@@ -100,6 +100,7 @@ artifact/
 │   ├── slides.md               幻灯片
 │   ├── visuals.md              示意图、图表、图片、图标
 │   ├── review.md               发布前自查清单
+│   ├── feedback.md             收集用户的审批、选择和意见，等待回应并继续工作
 │   ├── backends.md             连接：共享数据、参与者、交给 agent 的事项
 │   └── api.md                  REST API
 └── assets/templates/           document.html、deck.html、dashboard.html 三个起步模板

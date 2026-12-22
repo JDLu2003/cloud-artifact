@@ -290,10 +290,14 @@ pub fn describe(app: &App, q: &Ctx) -> Result<Resp> {
                     })
                 })
                 .collect();
-            json!({
+            let mut v = json!({
                 "name": c.name, "use": c.backend.name, "doc": c.backend.doc, "shape": c.backend.shape, "state": c.backend.state,
                 "read": c.read, "can_read": can_read(c, &q.who), "limit": c.limit, "actions": acts,
-            })
+            });
+            if !c.about.is_empty() {
+                v["about"] = c.about.clone().into();
+            }
+            v
         })
         .collect();
     Ok(Resp::ok(json!({

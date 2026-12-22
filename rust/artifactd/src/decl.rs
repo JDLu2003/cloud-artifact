@@ -122,6 +122,9 @@ pub static BACKENDS: &[Backend] = &[
     },
 ];
 
+/// `about` 的最大字数。
+const ABOUT_MAX: usize = 500;
+
 const PLANNED: &[(&str, &str)] = &[("files", "文件"), ("llm", "模型问答"), ("room", "多人房间")];
 
 #[derive(Debug, Clone)]
@@ -132,6 +135,8 @@ pub struct Conn {
     /// 动作 → 要求（已补全默认值），按后端定义的顺序。
     pub can: Vec<(&'static str, Need)>,
     pub limit: i64,
+    /// 制作者写的说明，原样显示给其他 agent；为空时没有写。
+    pub about: String,
 }
 
 impl Conn {
@@ -199,8 +204,8 @@ fn parse_conn(name: &str, raw: &Value, default_limit: i64, max_limit: i64) -> Re
         Value::String(s) => (s.trim().to_string(), &empty),
         Value::Object(m) => {
             let full = "完整写法是 {\"use\":\"store\",\"read\":\"reader\",\"do\":{\"add\":\"guest\"},\"limit\":1000}";
-            if let Some(k) = m.keys().find(|k| !["use", "read", "do", "limit"].contains(&k.as_str())) {
-                return bad!("connections.{name} 写错了：不认识的字段 {k:?}，可用的有 use、read、do、limit。{full}");
+            if let Some(k) = m.keys().find(|k| !["use", "read", "do", "limit", "about"].contains(&k.as_str())) {
+                return bad!("connections.{name} 写错了：不认识的字段 {k:?}，可用的有 use、read、do、limit、about。{full}");
             }
             match m.get("use") {
                 None | Some(Value::Null) => (String::new(), m),
@@ -217,6 +222,7 @@ fn parse_conn(name: &str, raw: &Value, default_limit: i64, max_limit: i64) -> Re
         read: backend.read,
         can: backend.actions.iter().map(|a| (a.name, a.role)).collect(),
         limit: default_limit,
+        about: String::new(),
     };
     match fields.get("read") {
         None | Some(Value::Null) => {}
@@ -260,6 +266,12 @@ fn parse_conn(name: &str, raw: &Value, default_limit: i64, max_limit: i64) -> Re
             Some(n) if (1..=max_limit).contains(&n) => c.limit = n,
             _ => return bad!("connections.{name}.limit 要在 1 到 {max_limit} 之间"),
         },
+    }
+    match fields.get("about") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(s)) if s.chars().count() <= ABOUT_MAX => c.about = s.trim().into(),
+        Some(Value::String(_)) => return bad!("connections.{name}.about 最长 {ABOUT_MAX} 个字"),
+        Some(_) => return bad!("connections.{name}.about 必须是一段文字，说明这份数据的含义"),
     }
     Ok(c)
 }

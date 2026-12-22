@@ -259,6 +259,7 @@ fn handler(app: Arc<App>) -> http::Handler {
             route(&app, &req).unwrap_or_else(Resp::from)
         };
         let p = &req.path;
+        let resp = if p.starts_with("/api/v1/") { skill::announce(&app.skill, &app.cfg.public_url, req.header("user-agent"), resp) } else { resp };
         let long = p.ends_with("/stream") || p.ends_with("/events") || p == "/api/v1/inbox";
         if !p.starts_with("/_lib/") && p != "/healthz" {
             app.metrics.observe(resp.status, start.elapsed());

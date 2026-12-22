@@ -134,7 +134,7 @@ curl -sS -X POST "$S/api/v1/artifacts" -H "Authorization: Bearer $K" \
 
 - `POST /api/v1/check`：请求体同发布，只做检查不保存，返回 `{"entry", "warnings", "summary"}`。
 - `GET /api/v1/libs`：内置前端库清单。
-- `GET /skill.tar.gz`：最新技能包（无需鉴权）。
+- `GET /skill.tar.gz`：最新技能包（无需鉴权）。`/api/v1/` 的响应头 `X-Skill-Version` 是它的版本，与本地不同就该更新。
 - 查看页：`$S/a/{id}`；`?p=screen.html` 打开包里的其他页面，加 `&bare` 去掉顶栏；不带外框的页面：`$S/a/{id}/raw`。所有者登录后台后还能看到 `/a/{id}/history`、`/a/{id}/diff`、`/a/{id}/source`。
 
 ## 6. 连接、事件与参与者

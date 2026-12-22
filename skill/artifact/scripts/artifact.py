@@ -2,7 +2,7 @@
 """Artifact 服务命令行工具（只依赖 Python 3.8+ 标准库）。
 
 常用：
-  artifact.py whoami                      查看身份、配额，检查技能是否需要更新
+  artifact.py whoami                      查看身份、配额
   artifact.py check <目录或文件>           发布前检查，不保存
   artifact.py publish <目录或文件> -m 说明  发布；同一路径再次发布会更新同一个 artifact
   artifact.py edit <ID> --old 旧文本 --new 新文本 -m 说明
@@ -118,11 +118,24 @@ def _open(req, timeout):
         return _DIRECT.open(req, timeout=timeout)
 
 
+_noticed = False
+
+
+def notice_update(headers):
+    """服务端的技能版本与本地不同时，在标准错误里提示一次。只提示，不自动更新。"""
+    global _noticed
+    latest = headers.get("X-Skill-Version")
+    if latest and latest != SKILL_VERSION and not _noticed:
+        _noticed = True
+        print("技能有新版本。请运行 `python3 %s self-update`，重新读 %s，再继续当前任务。" % (
+            os.path.abspath(__file__), os.path.join(SKILL_DIR, "SKILL.md")), file=sys.stderr)
+
+
 def request(method, path, body=None, raw=False, server=None, key=None, timeout=120):
     if server is None:
         server, key = config()
     url = server + path
-    headers = {"Authorization": "Bearer " + key, "User-Agent": "artifact-skill/" + SKILL_VERSION}
+    headers = {"Authorization": "Bearer " + key, "User-Agent": "artifact-skill/" + SKILL_VERSION + " notice"}
     data = None
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -133,6 +146,8 @@ def request(method, path, body=None, raw=False, server=None, key=None, timeout=1
         try:
             with _open(req, timeout) as resp:
                 payload = resp.read()
+                if path.startswith("/api/"):
+                    notice_update(resp.headers)
                 if raw:
                     return payload
                 return json.loads(payload.decode("utf-8")) if payload else {}
@@ -146,6 +161,7 @@ def request(method, path, body=None, raw=False, server=None, key=None, timeout=1
                 "先运行 list 或 versions 确认结果，再决定是否重试，避免重复发布。" % e.__class__.__name__)
         except urllib.error.HTTPError as e:
             payload = e.read()
+            notice_update(e.headers)
             try:
                 err = json.loads(payload.decode("utf-8")).get("error", {})
             except ValueError:
@@ -254,9 +270,6 @@ def show_me(me):
     print("用量：%d / %d 个 artifact，存储 %.1f / %.0f MB，单文件上限 %.0f MB" % (
         used["artifacts"], q["artifacts"], used["storage_bytes"] / 1048576, q["storage_bytes"] / 1048576, q["file_bytes"] / 1048576))
     print("默认可见性：%s" % VIS_ZH.get(me.get("default_visibility"), me.get("default_visibility")))
-    sv = me.get("skill_version")
-    if sv and SKILL_VERSION != sv and not SKILL_VERSION.startswith("{{"):
-        print("技能有新版本（本地 %s，服务端 %s）。运行 `python3 %s self-update` 更新。" % (SKILL_VERSION, sv, os.path.abspath(__file__)))
 
 
 def cmd_whoami(a):
@@ -706,7 +719,7 @@ def github_skill_tarball():
         with urllib.request.urlopen(url, timeout=60) as r:
             src = r.read()
     except Exception as e:
-        print("从 GitHub 下载失败（%s），改用服务器上的技能包" % e, file=sys.stderr)
+        print("从 GitHub 下载失败（%s）" % e, file=sys.stderr)
         return None
     out = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(src), mode="r:gz") as tin, tarfile.open(fileobj=out, mode="w:gz") as tout:
@@ -720,10 +733,14 @@ def github_skill_tarball():
 
 
 def cmd_self_update(a):
-    data = github_skill_tarball()
-    if data is None:
-        server, key = config()
+    server, key = config()
+    try:
         data = request("GET", "/skill.tar.gz", raw=True, server=server, key=key)
+    except (APIError, SystemExit) as e:
+        print("从服务器下载失败（%s），改用 GitHub" % e, file=sys.stderr)
+        data = github_skill_tarball()
+        if data is None:
+            die("技能没有更新：服务器和 GitHub 都无法下载。")
     parent = os.path.dirname(SKILL_DIR)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for m in tf.getmembers():
@@ -755,7 +772,7 @@ def main():
     s.add_argument("--key", required=True)
     s.set_defaults(fn=cmd_setup)
 
-    s = sub.add_parser("whoami", help="查看身份、配额和技能版本")
+    s = sub.add_parser("whoami", help="查看身份和配额")
     s.set_defaults(fn=cmd_whoami)
 
     s = sub.add_parser("check", help="发布前检查（不保存）")

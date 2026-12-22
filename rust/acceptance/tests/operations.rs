@@ -225,3 +225,62 @@ fn count_files(dir: &std::path::Path) -> usize {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.flatten().map(|e| if e.path().is_dir() { count_files(&e.path()) } else { 1 }).sum()
 }
+
+/// 运行技能脚本，返回（标准输出，标准错误）。
+fn run_skill(s: &Server, key: &str, script: &std::path::Path, args: &[&str]) -> (String, String) {
+    let home = tempfile::tempdir().unwrap();
+    let o = Command::new("python3")
+        .arg("-B")
+        .arg(script)
+        .args(args)
+        .envs([("ARTIFACT_SERVER", s.url.as_str()), ("ARTIFACT_API_KEY", key), ("ARTIFACT_NO_PROXY", "1")])
+        .env("ARTIFACT_CONFIG_DIR", home.path())
+        .output()
+        .unwrap();
+    let (out, err) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
+    assert!(o.status.success(), "{args:?}\n{out}\n{err}");
+    (out, err)
+}
+
+#[test]
+fn outdated_skills_are_told_to_update() {
+    let s = Server::start();
+    let agent = s.agent();
+    let version = s.anon().get("/skill/version").json()["version"].as_str().unwrap().to_string();
+    assert_eq!(agent.get("/api/v1/me").header("x-skill-version"), Some(version.as_str()));
+
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("page");
+    std::fs::create_dir(&page).unwrap();
+    std::fs::write(page.join("index.html"), "<!doctype html><title>季度安排</title><p>正文</p>").unwrap();
+    let page = page.to_str().unwrap();
+    let tgz = dir.path().join("skill.tar.gz");
+    std::fs::write(&tgz, s.anon().get("/skill.tar.gz").body).unwrap();
+    assert!(Command::new("tar").arg("-xzf").arg(&tgz).arg("-C").arg(dir.path()).status().unwrap().success());
+    let script = dir.path().join("artifact/scripts/artifact.py");
+    assert!(!dir.path().join("artifact/scripts/__pycache__").exists());
+
+    // 从服务器安装的就是最新版，没有提示
+    let current = std::fs::read_to_string(&script).unwrap();
+    let (out, err) = run_skill(&s, agent.key(), &script, &["check", page]);
+    assert!(!out.contains("skill-update") && !err.contains("新版本"), "{out}{err}");
+
+    // 旧版（含从 GitHub 安装、没有版本号的）：提示在标准错误，标准输出不变；更新后提示消失
+    for old in ["0123456789", "{{SKILL_VERSION}}"] {
+        std::fs::write(&script, current.replace(&version, old)).unwrap();
+        let (old_out, err) = run_skill(&s, agent.key(), &script, &["check", page]);
+        assert_eq!(old_out, out);
+        assert_eq!(err.matches("self-update").count(), 1, "{err}");
+        assert!(std::fs::read_to_string(&script).unwrap().contains(old), "没有运行 self-update 时不能改动技能");
+        run_skill(&s, agent.key(), &script, &["self-update"]);
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), current);
+        assert_eq!(run_skill(&s, agent.key(), &script, &["whoami"]).1, "");
+    }
+
+    // 更早的脚本不认识响应头，提示随检查结果送达
+    let legacy = current.replace(&format!("SKILL_VERSION = \"{version}\""), "SKILL_VERSION = \"0123456789\"").replace("+ \" notice\"", "").replace("    notice_update(", "    len(");
+    std::fs::write(&script, legacy).unwrap();
+    let (out, err) = run_skill(&s, agent.key(), &script, &["check", page]);
+    assert!(out.contains("skill-update") && out.contains(&format!("curl -fsSL {}/skill.tar.gz", s.url)), "{out}");
+    assert_eq!(err, "");
+}

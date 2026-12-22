@@ -5,3 +5,5 @@ worker/wrangler.generated.toml
 worker/.wrangler/
 worker/node_modules/
 worker/.dev.vars
+__pycache__/
+*.pyc

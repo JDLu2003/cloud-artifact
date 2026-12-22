@@ -69,8 +69,8 @@ API Key：{API Key}
 1. 确定你的技能目录：pi 用 ~/.pi/agent/skills，Claude Code 用 ~/.claude/skills，Codex 用 ~/.codex/skills；其他 agent 按自己的文档确定。如果你没有技能机制，就用 ~/.artifact-skill，以后每次需要时先读其中的 SKILL.md。
 
 2. 下载并解压技能，完成后会有 <技能目录>/artifact/SKILL.md：
-   mkdir -p <技能目录> && curl -fsSL https://codeload.github.com/JDLu2003/cloud-artifact/tar.gz/refs/heads/main | tar -xz -C <技能目录> --strip-components=2 cloud-artifact-main/skill/artifact
-   GitHub 无法访问时可改用服务器上的同一份技能：curl -fsSL {服务地址}/skill.tar.gz | tar -xz -C <技能目录>
+   mkdir -p <技能目录> && curl -fsSL {服务地址}/skill.tar.gz | tar -xz -C <技能目录>
+   下载失败时改用 GitHub：curl -fsSL https://codeload.github.com/JDLu2003/cloud-artifact/tar.gz/refs/heads/main | tar -xz -C <技能目录> --strip-components=2 cloud-artifact-main/skill/artifact
 
 3. 保存凭据并验证（凭据写入 ~/.config/artifact/config.json，权限 600）：
    python3 <技能目录>/artifact/scripts/artifact.py setup --server {服务地址} --key {API Key}
@@ -81,7 +81,7 @@ API Key：{API Key}
 完成后用一两句话告诉我：技能装在哪里，验证输出了什么。
 ```
 
-技能更新后，agent 运行 `whoami` 时会看到提示，执行 `self-update` 即可。
+技能更新后，agent 运行任何访问服务的命令都会看到提示，执行 `self-update` 即可。旧版脚本会在发布和检查的结果里看到升级方法。脚本不会自行更新。
 
 ## 技能的结构
 

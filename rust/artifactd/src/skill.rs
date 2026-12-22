@@ -1,5 +1,6 @@
 //! 技能包：随服务发布的 agent 技能（说明、脚本、模板），以及签发 Key 后给用户的接入提示词。
 
+use crate::http::{Body, Resp};
 use flate2::{Compression, write::GzEncoder};
 use include_dir::{Dir, include_dir};
 use sha2::{Digest, Sha256};
@@ -20,7 +21,7 @@ pub struct Pack {
 
 fn walk(d: &'static Dir<'static>, out: &mut Vec<&'static include_dir::File<'static>>) {
     out.extend(d.files());
-    d.dirs().for_each(|s| walk(s, out));
+    d.dirs().filter(|s| !s.path().ends_with("__pycache__")).for_each(|s| walk(s, out));
 }
 
 fn is_text(name: &str) -> bool {
@@ -93,6 +94,24 @@ impl Pack {
     }
 }
 
+/// 让技能脚本知道有新版本。脚本在 User-Agent 里报告自己的版本；从 GitHub 安装的报告的是未替换的占位符，
+/// 同样视为旧版。新脚本比对响应头，自己输出提示（User-Agent 带 `notice`）；更早的脚本不认识响应头，
+/// 但会原样打印检查结果，所以把提示放进 `warnings`。
+pub fn announce(pack: &Pack, server: &str, user_agent: &str, mut resp: Resp) -> Resp {
+    resp = resp.header("X-Skill-Version", pack.version.clone());
+    let Some(client) = user_agent.strip_prefix("artifact-skill/") else { return resp };
+    if client == pack.version || client.ends_with(" notice") {
+        return resp;
+    }
+    let Body::Full(b) = &resp.body else { return resp };
+    let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(b) else { return resp };
+    let Some(ws) = v.get_mut("warnings").and_then(|w| w.as_array_mut()) else { return resp };
+    ws.insert(0, serde_json::json!({"level": "warn", "rule": "skill-update", "message": format!(
+        "你安装的 artifact 技能不是最新版本（最新 {}），与页面内容无关。请升级：在技能目录的上一级（其中有 artifact/ 目录）运行 `curl -fsSL {server}/skill.tar.gz | tar -xz`，然后重新读 artifact/SKILL.md，再继续当前任务。", pack.version)}));
+    resp.body = Body::Full(format!("{v}\n").into());
+    resp
+}
+
 pub fn page_url() -> String {
     format!("https://github.com/{REPO}/tree/{REF}/skill/artifact")
 }
@@ -127,9 +146,9 @@ API Key：{KEY}
 
 1. 确定你的技能目录：pi 用 ~/.pi/agent/skills，Claude Code 用 ~/.claude/skills，Codex 用 ~/.codex/skills；其他 agent 按自己的文档确定。如果你没有技能机制，就用 ~/.artifact-skill，以后每次需要时先读其中的 SKILL.md。
 
-2. 从 GitHub 下载技能（{SKILL_PAGE}），完成后会有 <技能目录>/artifact/SKILL.md：
-   mkdir -p <技能目录> && curl -fsSL {SKILL_TAR} | tar -xz -C <技能目录> --strip-components=2 {SKILL_PREFIX}
-   GitHub 无法访问时改用服务器上的同一份技能：curl -fsSL {URL}/skill.tar.gz | tar -xz -C <技能目录>
+2. 从服务器下载技能，完成后会有 <技能目录>/artifact/SKILL.md：
+   mkdir -p <技能目录> && curl -fsSL {URL}/skill.tar.gz | tar -xz -C <技能目录>
+   下载失败时改用 GitHub（{SKILL_PAGE}）：curl -fsSL {SKILL_TAR} | tar -xz -C <技能目录> --strip-components=2 {SKILL_PREFIX}
 
 3. 保存凭据并验证（凭据写入 ~/.config/artifact/config.json，权限 600）：
    python3 <技能目录>/artifact/scripts/artifact.py setup --server {URL} --key {KEY}

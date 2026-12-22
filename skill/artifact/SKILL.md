@@ -15,7 +15,7 @@ description: 把网页、文档、报告、幻灯片、图表、可视化和小�
 
 - 输出用户名和配额：可以开始。
 - 提示“缺少配置”：请用户提供 API Key（在服务的管理后台签发），然后运行 `art setup --server <地址> --key <Key>`。
-- 提示“技能有新版本”：运行 `art self-update`，再重新读本文件。
+- 提示“技能有新版本”（任何命令都可能出现）：运行 `art self-update`，重新读本文件，再继续手头的任务。
 
 ## 判断是否该做成 artifact
 
@@ -99,7 +99,7 @@ art watch -f --unseen --as <任务名> | grep --line-buffered -E '<ID>.*(comment
 ## 命令速查
 
 ```
-art whoami                              身份、配额、技能版本
+art whoami                              身份、配额
 art check <目录>                        检查，不保存
 art rules [规则名]                      查看检查规则、词表和例句
 art publish <目录> -m 说明              发布或更新
@@ -116,5 +116,5 @@ art describe <ID>                       页面的连接和你的权限；读写�
 art watch [ID] [-f] [--unseen]          页面上的改动，每行一条，配合 grep
 art inbox [--wait 55]                   页面交付给你、等待处理的事项
 art libs                                内置前端库清单
-art self-update                         更新本技能
+art self-update                         从服务器更新本技能
 ```

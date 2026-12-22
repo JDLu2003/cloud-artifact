@@ -9,7 +9,7 @@
 3. 局部编辑
 4. 查询、版本、对比、回滚
 5. 其他
-6. 连接、事件与参与者
+6. connection、event 与参与者
 
 服务地址：`{{SERVER_URL}}`。下文用 `$S` 表示服务地址，`$K` 表示 API Key。
 
@@ -137,18 +137,18 @@ curl -sS -X POST "$S/api/v1/artifacts" -H "Authorization: Bearer $K" \
 - `GET /skill.tar.gz`：最新技能包（无需鉴权）。`/api/v1/` 的响应头 `X-Skill-Version` 是它的版本，与本地不同就该更新。
 - 查看页：`$S/a/{id}`；`?p=screen.html` 打开包里的其他页面，加 `&bare` 去掉顶栏；不带外框的页面：`$S/a/{id}/raw`。所有者登录后台后还能看到 `/a/{id}/history`、`/a/{id}/diff`、`/a/{id}/source`。
 
-## 6. 连接、事件与参与者
+## 6. connection、event 与参与者
 
 概念和权限见 `backends.md`。下列接口都用 API Key 鉴权，`{id}` 是 artifact ID。
 
 | 接口 | 作用 |
 |---|---|
-| `GET /api/v1/artifacts/{id}/connections` | 自描述：连接、动作、参数、你的角色和权限、可直接运行的例子、`last_seq` |
+| `GET /api/v1/artifacts/{id}/connections` | 自描述：connection、制作者写的说明、动作、参数、你的角色和权限、可直接运行的例子、`last_seq` |
 | `GET /api/v1/artifacts/{id}/connections/{name}` | 当前状态 `{"items":[…],"seq":N}`；`name` 为 `me` 时返回你的身份 |
 | `POST /api/v1/artifacts/{id}/connections/{name}/{action}` `{"args":{…},"note":"说明"}` | 执行动作，返回 `{"seq":N,"result":{…}}` |
 | `GET /api/v1/artifacts/{id}/events?since=N&wait=25` | 序号大于 N 的事件；`wait`（≤55 秒）为没有新事件时等待的时间。返回 `{"events","last_seq","more","gap"}`，`gap` 为 true 表示中间的事件已被清理，先重新读取状态 |
 | `GET /api/v1/events?since=N&wait=25&limit=200` | 你名下全部 artifact 的事件，按发生顺序，每条比上一行多 `artifact`、`title`、`url`、`cursor`。返回 `{"events","cursor","more"}`，下次把 `cursor` 作为 `since`；省略 `since` 只返回当前的 `cursor`。`reset` 为 true 表示服务端数据恢复过，从返回的 `cursor` 接着读 |
-| `GET /api/v1/inbox?wait=25` | 你名下所有 artifact 里未完成的交付，每项带 `done` 字段（完成时运行的命令） |
+| `GET /api/v1/inbox?wait=25` | `inbox` 类型里未完成的交付，每项带 `done` 字段（完成时运行的命令） |
 | `GET /api/v1/artifacts/{id}/participants` | 参与者和邀请链接（仅所有者） |
 | `POST /api/v1/artifacts/{id}/participants` | `{"user":"用户名","role":"member"}` 加账号；`{"guest":true,"name":"可选"}` 生成邀请链接 |
 | `DELETE /api/v1/artifacts/{id}/participants/{pid}`、`DELETE /api/v1/artifacts/{id}/invites/{inv}` | 移除参与者、作废邀请 |

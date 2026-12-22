@@ -64,9 +64,9 @@ function load(key, fallback) {
 }
 ```
 
-这类存储只适合“记住上次选的标签页”这种可有可无的偏好。需要多人共享、可靠保存的数据，或要把事项交给 agent，用连接，见 `backends.md`。
+这类存储只适合“记住上次选的标签页”这种可有可无的偏好。需要多人共享、可靠保存，或要交给 agent 的数据，用 connection，见 `backends.md`。
 
-页面不能自己向服务器发请求，读写共享数据都经过 `/_lib/art.js`。表单不接连接时只在页面内计算、展示，处理 `submit` 时要 `event.preventDefault()`，不要把 `action` 指向任何地址。
+页面不能自己向服务器发请求，读写共享数据都经过 `/_lib/art.js`。表单不接 connection 时只在页面内计算、展示，处理 `submit` 时要 `event.preventDefault()`，不要把 `action` 指向任何地址。
 
 ## 4. 外部资源与内置库
 
